@@ -6,14 +6,24 @@ import fs from 'fs';
 import readline from 'readline';
 
 const makeWASocket = B.makeWASocket || B.default;
-const { useMultiFileAuthState, DisconnectReason, downloadMediaMessage,
-  normalizeMessageContent, fetchLatestBaileysVersion, Browsers } = B;
+const {
+  useMultiFileAuthState,
+  DisconnectReason,
+  downloadMediaMessage,
+  normalizeMessageContent,
+  fetchLatestBaileysVersion,
+  Browsers,
+} = B;
 
 // ===== الإعدادات =====
 const GEMINI_KEY = process.env.GEMINI_API_KEY;
 const MODEL = process.env.MODEL || 'gemini-flash-latest';
 const LABEL_NAME = (process.env.LABEL_NAME || 'اختبار').trim();
-const EXTRA_NUMBERS = (process.env.EXTRA_NUMBERS || '').split(',').map((n) => n.replace(/\D/g, '')).filter(Boolean);
+const EXTRA_NUMBERS = (process.env.EXTRA_NUMBERS || '')
+  .split(',')
+  .map((n) => n.replace(/\D/g, ''))
+  .filter(Boolean);
+
 const SYSTEM_PROMPT = process.env.SYSTEM_PROMPT || `أنت مساعد يحل الأسئلة من الصور.
 - اقرأ السؤال في الصورة بدقة.
 - اختيار من متعدد: اكتب رمز الإجابة الصحيحة ونصها، ثم سطر تعليل قصير.
@@ -22,40 +32,61 @@ const SYSTEM_PROMPT = process.env.SYSTEM_PROMPT || `أنت مساعد يحل ا�
 - إن كان في الصورة أكثر من سؤال: أجب عن كل سؤال برقمه.
 - أجب بلغة السؤال، بدون مقدمات، وبدون تنسيق Markdown.`;
 
-if (!GEMINI_KEY) { console.log('❌ ضع GEMINI_API_KEY في ملف .env'); process.exit(1); }
+if (!GEMINI_KEY) {
+  console.log('❌ ضع GEMINI_API_KEY في ملف .env');
+  process.exit(1);
+}
 
-// ===== حفظ التصنيفات في ملف (تصل من واتساب مرة واحدة عند الربط) =====
-const STORE = './labels.json';
-let store = { labels: {}, chats: {} }; // labels: id→name ، chats: labelId→[jids]
-try { store = JSON.parse(fs.readFileSync(STORE, 'utf8')); } catch {}
+// ===== حفظ التصنيفات داخل مجلد جلسة واتساب =====
+const STORE = './auth/labels.json';
+let store = { labels: {}, chats: {} };
+
+try {
+  store = JSON.parse(fs.readFileSync(STORE, 'utf8'));
+} catch {}
+
 const save = () => fs.writeFileSync(STORE, JSON.stringify(store, null, 2));
 
 const targetLabelIds = () =>
-  Object.entries(store.labels).filter(([, n]) => n.trim() === LABEL_NAME).map(([id]) => id);
+  Object.entries(store.labels)
+    .filter(([, name]) => name.trim() === LABEL_NAME)
+    .map(([id]) => id);
 
 const numOf = (jid = '') => jid.split('@')[0].split(':')[0];
 
 async function isAllowed(sock, key) {
   const jids = [key.remoteJid, key.remoteJidAlt].filter(Boolean);
-  // ربط معرّف LID برقم الجوال والعكس (واتساب الجديد يستخدم الاثنين)
+
+  // ربط معرّف LID برقم الجوال والعكس
   try {
     const lm = sock.signalRepository?.lidMapping;
     for (const j of [...jids]) {
-      if (j.endsWith('@lid')) { const pn = await lm?.getPNForLID(j); if (pn) jids.push(pn); }
-      else { const lid = await lm?.getLIDForPN(j); if (lid) jids.push(lid); }
+      if (j.endsWith('@lid')) {
+        const pn = await lm?.getPNForLID(j);
+        if (pn) jids.push(pn);
+      } else {
+        const lid = await lm?.getLIDForPN(j);
+        if (lid) jids.push(lid);
+      }
     }
   } catch {}
+
   const nums = new Set(jids.map(numOf));
   if (EXTRA_NUMBERS.some((n) => nums.has(n))) return true;
+
   for (const id of targetLabelIds()) {
-    if ((store.chats[id] || []).some((j) => nums.has(numOf(j)))) return true;
+    if ((store.chats[id] || []).some((j) => nums.has(numOf(j)))) {
+      return true;
+    }
   }
+
   return false;
 }
 
 // ===== Gemini =====
 async function solveImage(base64, mimeType, caption) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
+
   const body = {
     system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
     contents: [{
@@ -66,47 +97,77 @@ async function solveImage(base64, mimeType, caption) {
       ],
     }],
   };
+
   for (let attempt = 1; attempt <= 3; attempt++) {
     let res, data;
+
     try {
-    res = await fetch(url, {
-      signal: AbortSignal.timeout(90000),
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
-      body: JSON.stringify(body),
-    });
-    data = await res.json();
+      res = await fetch(url, {
+        signal: AbortSignal.timeout(90000),
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': GEMINI_KEY,
+        },
+        body: JSON.stringify(body),
+      });
+
+      data = await res.json();
     } catch (e) {
-      console.log("Gemini - محاولة", attempt, e.cause?.code || e.name, e.message);
-      if (attempt >= 3) return "تعذر الاتصال بخدمة Gemini. أرسل الصورة مرة أخرى بعد قليل.";
-      await new Promise(r => setTimeout(r, 5000 * attempt));
+      console.log('Gemini - محاولة', attempt, e.cause?.code || e.name, e.message);
+
+      if (attempt >= 3) {
+        return 'تعذر الاتصال بخدمة Gemini. أرسل الصورة مرة أخرى بعد قليل.';
+      }
+
+      await new Promise((r) => setTimeout(r, 5000 * attempt));
       continue;
     }
+
     if (res.ok) {
       return (data.candidates?.[0]?.content?.parts || [])
-        .filter((p) => p.text && !p.thought).map((p) => p.text).join('\n').trim();
+        .filter((p) => p.text && !p.thought)
+        .map((p) => p.text)
+        .join('\n')
+        .trim();
     }
+
     console.log(`⚠️ Gemini (${res.status}):`, data.error?.message);
-    if (res.status === 429 || res.status >= 500) await new Promise((r) => setTimeout(r, 5000 * attempt));
-    else break;
+
+    if (res.status === 429 || res.status >= 500) {
+      await new Promise((r) => setTimeout(r, 5000 * attempt));
+    } else {
+      break;
+    }
   }
+
   return '';
 }
 
 // ===== طابور لكل محادثة =====
 const queues = new Map();
+
 const enqueue = (id, task) => {
-  const next = (queues.get(id) || Promise.resolve()).then(task).catch((e) => console.error('خطأ:', e.message));
+  const next = (queues.get(id) || Promise.resolve())
+    .then(task)
+    .catch((e) => console.error('خطأ:', e.message));
+
   queues.set(id, next);
 };
 
 const ask = (q) => new Promise((r) => {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  rl.question(q, (a) => { rl.close(); r(a.trim()); });
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
+  rl.question(q, (a) => {
+    rl.close();
+    r(a.trim());
+  });
 });
 
-// ===== التشغيل =====
-// ===== طريقة الربط (تُسأل مرة واحدة) =====
+// ===== تشغيل البوت وربط واتساب =====
 let PHONE = (process.env.PHONE_NUMBER || '').replace(/\D/g, '');
 let USE_QR = false;
 let pairingAsked = false;
@@ -116,49 +177,86 @@ process.on('unhandledRejection', (e) => console.error('خطأ:', e?.message || e
 
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState('./auth');
+
   if (!state.creds.registered && !PHONE && !USE_QR && !pairingAsked) {
     pairingAsked = true;
     const mode = await ask('طريقة الربط: 1 = كود بالرقم ، 2 = QR  ← ');
-    if (mode === '2') USE_QR = true;
-    else PHONE = (await ask('رقم واتساب الأعمال بالصيغة الدولية (مثل 9665xxxxxxxx): ')).replace(/\D/g, '');
+
+    if (mode === '2') {
+      USE_QR = true;
+    } else {
+      PHONE = (await ask('رقم واتساب الأعمال بالصيغة الدولية (مثل 9665xxxxxxxx): '))
+        .replace(/\D/g, '');
+    }
   }
+
   let codeRequested = false;
   const { version } = await fetchLatestBaileysVersion();
+
   const sock = makeWASocket({
-    version, auth: state,
+    version,
+    auth: state,
     logger: pino({ level: 'silent' }),
     browser: Browsers.macOS('Chrome'),
     syncFullHistory: false,
   });
+
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
     if (qr && USE_QR) qrcode.generate(qr, { small: true });
-    // نطلب كود الربط فقط بعد أن يصبح الاتصال جاهزًا (عند وصول qr)
-    if (qr && !USE_QR && PHONE && !globalThis.pairingAttempted && !codeRequested && pairingFails < 3 && !sock.authState.creds.registered) {
+
+    if (
+      qr &&
+      !USE_QR &&
+      PHONE &&
+      !globalThis.pairingAttempted &&
+      !codeRequested &&
+      pairingFails < 3 &&
+      !sock.authState.creds.registered
+    ) {
       globalThis.pairingAttempted = codeRequested = true;
+
       try {
         const code = await sock.requestPairingCode(PHONE);
         const pretty = code?.match(/.{1,4}/g)?.join('-') || code;
+
         console.log(`\n🔑 كود الربط: ${pretty}\nواتساب للأعمال ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف بدلاً من ذلك\n(الكود صالح دقيقة تقريبًا — إن انتهى سيظهر كود جديد)\n`);
       } catch (e) {
-        if (e?.output?.statusCode === 429 || /rate-overlimit/i.test(e?.message)) { console.log("توقف البوت: واتساب قيّد طلبات الربط"); process.exit(1); }
+        if (e?.output?.statusCode === 429 || /rate-overlimit/i.test(e?.message)) {
+          console.log('توقف البوت: واتساب قيّد طلبات الربط');
+          process.exit(1);
+        }
+
         codeRequested = false;
         pairingFails++;
         console.log(`⚠️ تعذر طلب الكود (${e?.message}) — محاولة ${pairingFails} من 3`);
-        if (pairingFails >= 3) console.log('❌ توقفت المحاولات. أرسل صورة الشاشة للمساعد.');
+
+        if (pairingFails >= 3) {
+          console.log('❌ توقفت المحاولات. أرسل صورة الشاشة للمساعد.');
+        }
       }
     }
-    if (connection === 'connecting') console.log('⏳ جارٍ الاتصال بواتساب...');
+
+    if (connection === 'connecting') {
+      console.log('⏳ جارٍ الاتصال بواتساب...');
+    }
+
     if (connection === 'open') {
       console.log('✅ البوت يعمل');
       console.log(targetLabelIds().length
         ? `🏷️ التصنيف «${LABEL_NAME}» فيه ${targetLabelIds().reduce((s, id) => s + (store.chats[id]?.length || 0), 0)} محادثة`
         : `⏳ بانتظار وصول التصنيفات من واتساب... (الموجود: ${Object.values(store.labels).join('، ') || 'لا شيء بعد'})`);
     }
+
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
-      if (code === 429 || /rate-overlimit/i.test(lastDisconnect?.error?.message)) { console.log("توقف البوت: واتساب قيّد طلبات الربط"); process.exit(1); }
+
+      if (code === 429 || /rate-overlimit/i.test(lastDisconnect?.error?.message)) {
+        console.log('توقف البوت: واتساب قيّد طلبات الربط');
+        process.exit(1);
+      }
+
       if (code === DisconnectReason.loggedOut) {
         console.log('❌ تم تسجيل الخروج. احذف مجلد auth وشغّل من جديد.');
       } else {
@@ -170,42 +268,82 @@ async function start() {
 
   // ===== تحديثات التصنيفات =====
   sock.ev.on('labels.edit', (l) => {
-    if (l.deleted) delete store.labels[l.id]; else store.labels[l.id] = l.name;
+    if (l.deleted) {
+      delete store.labels[l.id];
+    } else {
+      store.labels[l.id] = l.name;
+    }
+
     save();
-    if (l.name?.trim() === LABEL_NAME) console.log(`🏷️ تم التعرف على التصنيف «${LABEL_NAME}»`);
-  });
-  sock.ev.on('labels.association', ({ association: a, type }) => {
-    if (a.type !== 'label_jid') return;
-    const list = new Set(store.chats[a.labelId] || []);
-    type === 'add' ? list.add(a.chatId) : list.delete(a.chatId);
-    store.chats[a.labelId] = [...list];
-    save();
-    if (targetLabelIds().includes(a.labelId)) console.log(`${type === 'add' ? '➕ أضيف' : '➖ أزيل'}: ${numOf(a.chatId)}`);
+
+    if (l.name?.trim() === LABEL_NAME) {
+      console.log(`🏷️ تم التعرف على التصنيف «${LABEL_NAME}»`);
+    }
   });
 
-  // ===== الرسائل =====
+  sock.ev.on('labels.association', ({ association: a, type }) => {
+    if (a.type !== 'label_jid') return;
+
+    const list = new Set(store.chats[a.labelId] || []);
+
+    if (type === 'add') {
+      list.add(a.chatId);
+    } else {
+      list.delete(a.chatId);
+    }
+
+    store.chats[a.labelId] = [...list];
+    save();
+
+    if (targetLabelIds().includes(a.labelId)) {
+      console.log(`${type === 'add' ? '➕ أضيف' : '➖ أزيل'}: ${numOf(a.chatId)}`);
+    }
+  });
+
+  // ===== استقبال الصور والرد عليها =====
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;
+
     for (const msg of messages) {
       try {
         const jid = msg.key.remoteJid;
-        if (!jid || msg.key.fromMe || jid.endsWith('@g.us') || jid === 'status@broadcast') continue;
+
+        if (!jid || msg.key.fromMe || jid.endsWith('@g.us') || jid === 'status@broadcast') {
+          continue;
+        }
 
         const content = normalizeMessageContent(msg.message);
         const img = content?.imageMessage ||
-          (content?.documentMessage?.mimetype?.startsWith('image/') ? content.documentMessage : null);
+          (content?.documentMessage?.mimetype?.startsWith('image/')
+            ? content.documentMessage
+            : null);
+
         if (!img) continue;
         if (!(await isAllowed(sock, msg.key))) continue;
 
         enqueue(jid, async () => {
           console.log(`📩 صورة من ${msg.pushName || numOf(jid)}`);
           await sock.sendPresenceUpdate('composing', jid);
-          console.log("1 - بدء تنزيل الصورة");
-          const buffer = await downloadMediaMessage(msg, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage });
-          console.log("2 - تم تنزيل الصورة، جارٍ سؤال Gemini");
-          const answer = await solveImage(buffer.toString('base64'), img.mimetype || 'image/jpeg', img.caption);
-          console.log("3 - انتهى طلب Gemini");
-          await sock.sendMessage(jid, { text: answer || 'لم أستطع قراءة السؤال، أرسل صورة أوضح.' }, { quoted: msg });
+
+          console.log('1 - بدء تنزيل الصورة');
+          const buffer = await downloadMediaMessage(msg, 'buffer', {}, {
+            reuploadRequest: sock.updateMediaMessage,
+          });
+
+          console.log('2 - تم تنزيل الصورة، جارٍ سؤال Gemini');
+          const answer = await solveImage(
+            buffer.toString('base64'),
+            img.mimetype || 'image/jpeg',
+            img.caption,
+          );
+
+          console.log('3 - انتهى طلب Gemini');
+          await sock.sendMessage(
+            jid,
+            { text: answer || 'لم أستطع قراءة السؤال، أرسل صورة أوضح.' },
+            { quoted: msg },
+          );
+
           await sock.sendPresenceUpdate('paused', jid);
           console.log('✅ تم الرد');
         });
