@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { ensureAdmin } from './admin.js';
 import { handleLogin } from './login-route.js';
 import { endSession, getSessionUser } from './sessions.js';
-
+import { handleCustomers } from './customer-page.js';
 const port = Number(process.env.PORT || 3000);
 const domain = process.env.RAILWAY_PUBLIC_DOMAIN;
 const publicUrl = process.env.PUBLIC_ORIGIN || (domain ? `https://${domain}` : '');
