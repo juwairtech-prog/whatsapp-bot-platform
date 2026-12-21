@@ -17,9 +17,10 @@ function escapeHtml(value) {
   })[char]);
 }
 
-// نحول مربعات المكتبة إلى رسم داخل الصفحة. يبقى رمز الربط على السيرفر.
+// نحول مربعات المكتبة إلى رسم داخل الصفحة.
 function renderQr(value) {
   let drawing = '';
+
   qrTerminal.generate(value, { small: false }, output => {
     drawing = output;
   });
@@ -60,7 +61,7 @@ function render(res, user, link, error = '') {
   res.writeHead(error ? 400 : 200, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Referrer-Policy': 'no-referrer',
+    'Referrer-Policy': 'same-origin',
   });
 
   res.end(`<!doctype html>
@@ -154,6 +155,7 @@ export async function handleWhatsAppPage(req, res, user, publicOrigin) {
 
   const chunks = [];
   let length = 0;
+
   for await (const chunk of req) {
     length += chunk.length;
     if (length > 1024) {
