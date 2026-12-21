@@ -3,6 +3,7 @@ import { ensureAdmin } from './admin.js';
 import { handleLogin } from './login-route.js';
 import { endSession, getSessionUser } from './sessions.js';
 import { handleCustomers } from './customer-page.js';
+
 const port = Number(process.env.PORT || 3000);
 const domain = process.env.RAILWAY_PUBLIC_DOMAIN;
 const publicUrl = process.env.PUBLIC_ORIGIN || (domain ? `https://${domain}` : '');
@@ -18,6 +19,7 @@ function readSessionToken(req) {
   const entry = cookies.find((value) =>
     value.trim().startsWith('__Host-session=')
   );
+
   return entry?.trim().slice('__Host-session='.length) || '';
 }
 
@@ -28,9 +30,13 @@ function redirect(res, location) {
 
 function escapeHtml(value) {
   const chars = {
-    '&': '&amp;', '<': '&lt;', '>': '&gt;',
-    '"': '&quot;', "'": '&#39;',
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
   };
+
   return String(value).replace(/[&<>"']/g, (char) => chars[char]);
 }
 
@@ -106,7 +112,15 @@ async function handleRequest(req, res) {
       'Set-Cookie',
       '__Host-session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'
     );
+
     redirect(res, '/login');
+    return;
+  }
+
+  // إدارة العملاء: يتحقق المعالج من الجلسة وصلاحية المدير.
+  if (path === '/customers') {
+    const user = getSessionUser(readSessionToken(req));
+    await handleCustomers(req, res, user, publicOrigin);
     return;
   }
 
@@ -115,6 +129,11 @@ async function handleRequest(req, res) {
 
     if (!user) {
       redirect(res, '/login');
+      return;
+    }
+
+    if (user.role === 'admin') {
+      redirect(res, '/customers');
       return;
     }
 
@@ -131,10 +150,12 @@ await ensureAdmin();
 const server = createServer((req, res) => {
   handleRequest(req, res).catch((error) => {
     console.error('تعذّر إكمال طلب لوحة التحكم:', error.name);
+
     if (res.headersSent) {
       res.destroy();
       return;
     }
+
     res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('تعذّر إكمال الطلب. حاول مجددًا.');
   });
