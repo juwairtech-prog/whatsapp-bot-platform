@@ -18,6 +18,8 @@ const {
 // ===== الإعدادات =====
 const GEMINI_KEY = process.env.GEMINI_API_KEY;
 const MODEL = process.env.MODEL || 'gemini-flash-latest';
+// مستوى التفكير: low أسرع بكثير وكافٍ لأسئلة الاختبارات (القيم: minimal, low, medium, high)
+const THINKING_LEVEL = (process.env.THINKING_LEVEL || 'low').trim();
 const LABEL_NAME = (process.env.LABEL_NAME || 'اختبار').trim();
 const EXTRA_NUMBERS = (process.env.EXTRA_NUMBERS || '')
   .split(',')
@@ -97,6 +99,10 @@ async function solveImage(base64, mimeType, caption) {
       ],
     }],
   };
+  if (THINKING_LEVEL && THINKING_LEVEL !== 'off') {
+    body.generationConfig = { thinkingConfig: { thinkingLevel: THINKING_LEVEL } };
+  }
+  const started = Date.now();
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     let res, data;
@@ -125,6 +131,7 @@ async function solveImage(base64, mimeType, caption) {
     }
 
     if (res.ok) {
+      console.log(`⏱️ Gemini استغرق ${Math.round((Date.now() - started) / 1000)} ثانية`);
       return (data.candidates?.[0]?.content?.parts || [])
         .filter((p) => p.text && !p.thought)
         .map((p) => p.text)
@@ -133,6 +140,13 @@ async function solveImage(base64, mimeType, caption) {
     }
 
     console.log(`⚠️ Gemini (${res.status}):`, data.error?.message);
+
+    // إن رفض النموذج إعداد مستوى التفكير نعيد الطلب بدونه
+    if (res.status === 400 && body.generationConfig && /think/i.test(data.error?.message || '')) {
+      console.log('ℹ️ النموذج لا يدعم مستوى التفكير — سأكمل بدونه');
+      delete body.generationConfig;
+      continue;
+    }
 
     if (res.status === 429 || res.status >= 500) {
       await new Promise((r) => setTimeout(r, 5000 * attempt));
@@ -172,6 +186,14 @@ let PHONE = (process.env.PHONE_NUMBER || '').replace(/\D/g, '');
 let USE_QR = false;
 let pairingAsked = false;
 let pairingFails = 0;
+let lastCodeAt = 0;          // وقت آخر كود ربط (لا نطلب جديدًا قبل 3 دقائق حتى لا يُلغى الكود الذي تدخله)
+let pausedUntil = 0;         // إيقاف مؤقت عند تقييد واتساب لطلبات الربط
+const RATE_LIMIT_WAIT = 60 * 60 * 1000; // ساعة
+
+function pauseForRateLimit() {
+  pausedUntil = Date.now() + RATE_LIMIT_WAIT;
+  console.log('⛔ واتساب قيّد طلبات الربط مؤقتًا. سأنتظر ساعة ثم أحاول تلقائيًا — لا تُعِد التشغيل خلالها.');
+}
 
 process.on('unhandledRejection', (e) => console.error('خطأ:', e?.message || e));
 
@@ -210,22 +232,24 @@ async function start() {
       qr &&
       !USE_QR &&
       PHONE &&
-      !globalThis.pairingAttempted &&
       !codeRequested &&
+      Date.now() > pausedUntil &&
+      Date.now() - lastCodeAt > 180000 &&
       pairingFails < 3 &&
       !sock.authState.creds.registered
     ) {
-      globalThis.pairingAttempted = codeRequested = true;
+      codeRequested = true;
 
       try {
         const code = await sock.requestPairingCode(PHONE);
+        lastCodeAt = Date.now();
         const pretty = code?.match(/.{1,4}/g)?.join('-') || code;
 
         console.log(`\n🔑 كود الربط: ${pretty}\nواتساب للأعمال ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف بدلاً من ذلك\n(الكود صالح دقيقة تقريبًا — إن انتهى سيظهر كود جديد)\n`);
       } catch (e) {
         if (e?.output?.statusCode === 429 || /rate-overlimit/i.test(e?.message)) {
-          console.log('توقف البوت: واتساب قيّد طلبات الربط');
-          process.exit(1);
+          pauseForRateLimit();
+          return;
         }
 
         codeRequested = false;
@@ -253,12 +277,24 @@ async function start() {
       const code = lastDisconnect?.error?.output?.statusCode;
 
       if (code === 429 || /rate-overlimit/i.test(lastDisconnect?.error?.message)) {
-        console.log('توقف البوت: واتساب قيّد طلبات الربط');
-        process.exit(1);
+        pauseForRateLimit();
+        setTimeout(start, Math.max(pausedUntil - Date.now(), 0) + 1000);
+        return;
       }
 
       if (code === DisconnectReason.loggedOut) {
-        console.log('❌ تم تسجيل الخروج. احذف مجلد auth وشغّل من جديد.');
+        // فُصل الجهاز من واتساب: نحذف بيانات الجلسة القديمة (مع إبقاء التصنيفات) ونبدأ ربطًا جديدًا
+        console.log('❌ تم فصل البوت من واتساب. سيظهر كود ربط جديد في السجلات خلال ثوانٍ.');
+        try {
+          for (const f of fs.readdirSync('./auth')) {
+            if (f !== 'labels.json') fs.rmSync(`./auth/${f}`, { recursive: true, force: true });
+          }
+        } catch (err) {
+          console.error('تعذر تنظيف مجلد الجلسة:', err.message);
+        }
+        pairingFails = 0;
+        lastCodeAt = 0;
+        setTimeout(start, 5000);
       } else {
         console.log('🔄 إعادة الاتصال...');
         setTimeout(start, 3000);
