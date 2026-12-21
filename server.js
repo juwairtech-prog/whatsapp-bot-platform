@@ -3,6 +3,7 @@ import { ensureAdmin } from './admin.js';
 import { handleLogin } from './login-route.js';
 import { endSession, getSessionUser } from './sessions.js';
 import { handleCustomers } from './customer-page.js';
+import { handleWhatsAppPage } from './whatsapp-page.js';
 
 const port = Number(process.env.PORT || 3000);
 const domain = process.env.RAILWAY_PUBLIC_DOMAIN;
@@ -28,71 +29,11 @@ function redirect(res, location) {
   res.end();
 }
 
-function escapeHtml(value) {
-  const chars = {
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;',
-  };
-
-  return String(value).replace(/[&<>"']/g, (char) => chars[char]);
-}
-
-function showDashboard(res, user) {
-  const name = escapeHtml(user.username);
-  const role = user.role === 'admin' ? 'مدير المنصة' : 'عميل';
-
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end(`<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>حسابي | لوحة البوت</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; background: #edf0f4; color: #17243a;
-      font: 1rem/1.7 system-ui, sans-serif;
-    }
-    header { background: #14233c; color: white; padding: 18px 6%; }
-    main {
-      max-width: 560px; margin: 48px auto; padding: 0 20px;
-    }
-    section {
-      background: #fffefd; border: 1px solid #d8dde5;
-      padding: 28px; border-radius: 18px;
-    }
-    h1 { margin: 0 0 10px; font-size: 1.65rem; }
-    p { color: #586579; }
-    button {
-      font: inherit; cursor: pointer; min-height: 44px;
-      padding: 8px 18px; border: 0; border-radius: 9px;
-      background: #14233c; color: white;
-    }
-  </style>
-</head>
-<body>
-  <header>لوحة البوت</header>
-  <main>
-    <section>
-      <h1>أهلًا، <bdi>${name}</bdi></h1>
-      <p>نوع الحساب: ${role}</p>
-      <form method="post" action="/logout">
-        <button type="submit">تسجيل الخروج</button>
-      </form>
-    </section>
-  </main>
-</body>
-</html>`);
-}
-
 async function handleRequest(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
 
   const path = (req.url || '/').split('?')[0];
 
@@ -112,32 +53,29 @@ async function handleRequest(req, res) {
       'Set-Cookie',
       '__Host-session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'
     );
-
     redirect(res, '/login');
     return;
   }
 
-  // إدارة العملاء: يتحقق المعالج من الجلسة وصلاحية المدير.
+  const user = getSessionUser(readSessionToken(req));
+
   if (path === '/customers') {
-    const user = getSessionUser(readSessionToken(req));
     await handleCustomers(req, res, user, publicOrigin);
     return;
   }
 
-  if ((path === '/' || path === '/dashboard') && req.method === 'GET') {
-    const user = getSessionUser(readSessionToken(req));
+  if (path === '/whatsapp') {
+    await handleWhatsAppPage(req, res, user, publicOrigin);
+    return;
+  }
 
+  if ((path === '/' || path === '/dashboard') && req.method === 'GET') {
     if (!user) {
       redirect(res, '/login');
       return;
     }
 
-    if (user.role === 'admin') {
-      redirect(res, '/customers');
-      return;
-    }
-
-    showDashboard(res, user);
+    redirect(res, user.role === 'admin' ? '/customers' : '/whatsapp');
     return;
   }
 
