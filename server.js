@@ -33,7 +33,7 @@ async function handleRequest(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Referrer-Policy', 'same-origin');
 
   const path = (req.url || '/').split('?')[0];
 
@@ -53,6 +53,7 @@ async function handleRequest(req, res) {
       'Set-Cookie',
       '__Host-session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'
     );
+
     redirect(res, '/login');
     return;
   }
