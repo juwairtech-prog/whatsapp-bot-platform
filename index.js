@@ -6,6 +6,24 @@ import fs from 'fs';
 import readline from 'readline';
 
 const makeWASocket = B.makeWASocket || B.default;
+
+// ===== تنظيف ملفات الجلسة غير المفيدة (مفاتيح المجموعات والحالات) حتى لا يمتلئ القرص =====
+function pruneAuth() {
+  const junk = /^sender-key(-memory)?-.*(@g\.us|@broadcast|@newsletter)/;
+  let removed = 0;
+  try {
+    for (const name of fs.readdirSync('./auth')) {
+      if (junk.test(name) || name.endsWith('.tmp') || (name.endsWith('.bak') && !name.startsWith('creds'))) {
+        fs.rmSync(`./auth/${name}`, { force: true });
+        removed++;
+      }
+    }
+    const left = fs.readdirSync('./auth').length;
+    console.log(`🧹 تنظيف الجلسة: حُذف ${removed} ملفًا، المتبقي ${left}`);
+  } catch {}
+}
+pruneAuth();
+setInterval(pruneAuth, 6 * 60 * 60 * 1000).unref();
 const {
   useMultiFileAuthState,
   DisconnectReason,
@@ -237,6 +255,9 @@ async function start() {
     logger: pino({ level: 'silent' }),
     browser: Browsers.macOS('Chrome'),
     syncFullHistory: false,
+    // نتجاهل المجموعات والحالات والقنوات: البوت لا يرد عليها، وتخزين مفاتيحها يملأ القرص
+    shouldIgnoreJid: (jid) => !!(B.isJidGroup(jid) || B.isJidBroadcast(jid) || B.isJidNewsletter(jid) || B.isJidStatusBroadcast(jid)),
+    shouldSyncHistoryMessage: () => false,
   });
 
   sock.ev.on('creds.update', saveCreds);
