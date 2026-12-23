@@ -1,12 +1,12 @@
 import qrTerminal from 'qrcode-terminal';
-import { beginWhatsAppLink, getLinkStatus } from './whatsapp-link.js';
+import { beginWhatsAppLink, disconnectWhatsApp, getLinkStatus, setLabelName } from './whatsapp-link.js';
 
 const messages = {
   idle: 'اختر طريقة ربط واتساب للأعمال.',
   connecting: 'جارٍ الاتصال بواتساب…',
   waiting_qr: 'افتح واتساب للأعمال ← الأجهزة المرتبطة ← ربط جهاز، ثم امسح الرمز.',
   waiting_code: 'افتح واتساب للأعمال ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف، ثم أدخل الكود.',
-  connected: 'واتساب متصل بهذا الحساب.',
+  connected: 'واتساب متصل والبوت يعمل.',
   closed: 'أُغلق الاتصال. يمكنك بدء محاولة جديدة.',
 };
 
@@ -50,6 +50,31 @@ function renderQr(value) {
   </svg>`;
 }
 
+function connectedPanel(link) {
+  const s = link.summary || { labelFound: false, chats: 0, labels: [] };
+  const labelLine = s.labelFound
+    ? `التصنيف «<bdi>${escapeHtml(link.labelName)}</bdi>» فيه <strong>${s.chats}</strong> محادثة — البوت يرد على صور الأسئلة منها.`
+    : `لم يُعثر بعد على تصنيف باسم «<bdi>${escapeHtml(link.labelName)}</bdi>» في واتساب للأعمال.${s.labels.length ? ` التصنيفات الموجودة: <bdi>${s.labels.map(escapeHtml).join('، ')}</bdi>` : ''}`;
+  const last = link.lastActivity
+    ? `<p>آخر رد: <bdi dir="ltr">${escapeHtml(new Date(link.lastActivity).toLocaleString('ar'))}</bdi></p>`
+    : '';
+  return `<div class="panel"><p>${labelLine}</p>${last}
+    <p class="hint">لتفعيل البوت لشخص: أضف محادثته إلى هذا التصنيف من واتساب للأعمال. لإيقافه: أزلها من التصنيف.</p>
+    <form method="post" action="/whatsapp" onsubmit="return confirm('فصل البوت عن هذا الرقم؟')">
+      <input type="hidden" name="action" value="disconnect">
+      <button class="danger">فصل واتساب</button>
+    </form></div>`;
+}
+
+function labelForm(link) {
+  return `<form class="alternative" method="post" action="/whatsapp">
+      <input type="hidden" name="action" value="label">
+      <label for="label">اسم التصنيف الذي يرد البوت على محادثاته</label>
+      <input id="label" name="label" maxlength="60" value="${escapeHtml(link.labelName || '')}" required>
+      <button class="primary">حفظ التصنيف</button>
+    </form>`;
+}
+
 function render(res, user, link, error = '') {
   const waiting = ['connecting', 'waiting_qr', 'waiting_code'].includes(link.status);
   const canStart = ['idle', 'closed'].includes(link.status);
@@ -91,6 +116,9 @@ function render(res, user, link, error = '') {
     .code { text-align:center; font:700 2rem/1.6 monospace; letter-spacing:.12em; }
     .qr { display:block; width:min(100%,320px); margin:12px auto; }
     .error { color:#902a45; }
+    .panel { background:#eef6f0; border:1px solid #bfdcc8; border-radius:12px; padding:14px; margin:12px 0; }
+    .hint { color:#586579; font-size:.92rem; }
+    .danger { background:#97324a; }
   </style>
 </head>
 <body>
@@ -105,6 +133,8 @@ function render(res, user, link, error = '') {
     <p role="status">${escapeHtml(link.message || messages[link.status] || '')}</p>
     ${code ? `<div class="code" dir="ltr">${code}</div>` : ''}
     ${qr}
+    ${link.status === 'connected' ? connectedPanel(link) : ''}
+    ${labelForm(link)}
     ${canStart ? `
       <form method="post" action="/whatsapp">
         <input type="hidden" name="mode" value="phone">
@@ -166,6 +196,25 @@ export async function handleWhatsAppPage(req, res, user, publicOrigin) {
   }
 
   const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+  const action = form.get('action') || 'link';
+
+  if (action === 'label') {
+    try {
+      setLabelName(user.id, form.get('label'));
+    } catch (error) {
+      render(res, user, getLinkStatus(user.id), error.message);
+      return;
+    }
+    res.writeHead(303, { Location: '/whatsapp' }).end();
+    return;
+  }
+
+  if (action === 'disconnect') {
+    await disconnectWhatsApp(user.id);
+    res.writeHead(303, { Location: '/whatsapp' }).end();
+    return;
+  }
+
   const mode = form.get('mode');
   const phone = (form.get('phone') || '').trim();
 

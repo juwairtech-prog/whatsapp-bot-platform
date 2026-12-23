@@ -1,4 +1,7 @@
 import { createCustomer, listCustomers, setCustomerStatus } from './customers.js';
+import { getAllStatuses } from './whatsapp-link.js';
+
+const waLabels = { connected: 'واتساب متصل ✅', connecting: 'جارٍ الاتصال…', waiting_qr: 'بانتظار الربط', waiting_code: 'بانتظار الربط', closed: 'واتساب غير متصل' };
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({
@@ -8,6 +11,7 @@ function escapeHtml(value) {
 
 function render(res, admin, message = '', status = 200) {
   const customers = listCustomers(admin.id);
+  const wa = getAllStatuses();
 
   const rows = customers.map(customer => {
     const active = customer.status === 'active';
@@ -15,7 +19,7 @@ function render(res, admin, message = '', status = 200) {
       <li>
         <div>
           <strong><bdi>${escapeHtml(customer.username)}</bdi></strong>
-          <small>${active ? 'حساب فعّال' : 'حساب موقوف'}</small>
+          <small>${active ? 'حساب فعّال' : 'حساب موقوف'} · ${waLabels[wa[customer.id]] || 'واتساب غير مربوط'}</small>
         </div>
         <form method="post" action="/customers">
           <input type="hidden" name="action" value="status">

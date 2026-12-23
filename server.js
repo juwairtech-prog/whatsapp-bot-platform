@@ -4,6 +4,7 @@ import { handleLogin } from './login-route.js';
 import { endSession, getSessionUser } from './sessions.js';
 import { handleCustomers } from './customer-page.js';
 import { handleWhatsAppPage } from './whatsapp-page.js';
+import { resumeAllSessions } from './whatsapp-link.js';
 
 const port = Number(process.env.PORT || 3000);
 const domain = process.env.RAILWAY_PUBLIC_DOMAIN;
@@ -102,4 +103,5 @@ const server = createServer((req, res) => {
 
 server.listen(port, '0.0.0.0', () => {
   console.log(`لوحة التحكم جاهزة على المنفذ ${port}`);
+  resumeAllSessions().catch((e) => console.error('تعذّر استعادة جلسات العملاء:', e.message));
 });
