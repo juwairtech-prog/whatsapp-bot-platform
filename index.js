@@ -9,7 +9,7 @@ const makeWASocket = B.makeWASocket || B.default;
 
 // ===== تنظيف ملفات الجلسة غير المفيدة (مفاتيح المجموعات والحالات) حتى لا يمتلئ القرص =====
 function pruneAuth() {
-  const junk = /^sender-key(-memory)?-.*(@g\.us|@broadcast|@newsletter)/;
+  const junk = /^(sender-key(-memory)?-.*(@g\.us|@broadcast|@newsletter)|message-secret-)/;
   let removed = 0;
   try {
     for (const name of fs.readdirSync('./auth')) {
@@ -24,6 +24,40 @@ function pruneAuth() {
 }
 pruneAuth();
 setInterval(pruneAuth, 6 * 60 * 60 * 1000).unref();
+
+// ===== الجلسة في ملف SQLite واحد بدل عشرات الآلاف من الملفات (توفّر مساحة القرص) =====
+async function openAuth(dir) {
+  const dbPath = `${dir}/auth.sqlite`;
+  const keep = new Set(['auth.sqlite', 'auth.sqlite-wal', 'auth.sqlite-shm', 'labels.json']);
+  if (!fs.existsSync(dbPath) && fs.existsSync(`${dir}/creds.json`)) {
+    let sqlite;
+    try {
+      const t = Date.now();
+      const old = await B.useMultiFileAuthState(dir);
+      sqlite = await B.useSqliteAuthState({ dbPath, driver: 'node:sqlite' });
+      const r = await B.migrateAuthState({ from: old.state, to: sqlite.state, verify: true, batchSize: 500 });
+      await sqlite.saveCreds();
+      if (!r.verified) throw new Error(r.warnings.slice(0, 3).join(' | '));
+      let n = 0;
+      for (const name of fs.readdirSync(dir)) {
+        if (keep.has(name) || !/\.(json|bak|tmp)$/.test(name)) continue;
+        fs.rmSync(`${dir}/${name}`, { force: true });
+        n++;
+      }
+      console.log(`📦 نُقلت الجلسة إلى SQLite في ${Math.round((Date.now() - t) / 1000)}ث وحُذف ${n} ملفًا قديمًا`);
+      return sqlite;
+    } catch (e) {
+      console.error('تعذر نقل الجلسة إلى SQLite — سأكمل بالملفات:', e.message);
+      try { sqlite?.close(); } catch {}
+      for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) fs.rmSync(f, { force: true });
+      return B.useMultiFileAuthState(dir);
+    }
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  return B.useSqliteAuthState({ dbPath, driver: 'node:sqlite' });
+}
+
+let authStore;
 const {
   useMultiFileAuthState,
   DisconnectReason,
@@ -232,7 +266,8 @@ function pauseForRateLimit() {
 process.on('unhandledRejection', (e) => console.error('خطأ:', e?.message || e));
 
 async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState('./auth');
+  authStore ||= await openAuth('./auth');
+  const { state, saveCreds } = authStore;
 
   if (!state.creds.registered && !PHONE && !USE_QR && !pairingAsked) {
     pairingAsked = true;
@@ -322,6 +357,8 @@ async function start() {
       if (code === DisconnectReason.loggedOut) {
         // فُصل الجهاز من واتساب: نحذف بيانات الجلسة القديمة (مع إبقاء التصنيفات) ونبدأ ربطًا جديدًا
         console.log('❌ تم فصل البوت من واتساب. سيظهر كود ربط جديد في السجلات خلال ثوانٍ.');
+        try { authStore?.close?.(); } catch {}
+        authStore = null;
         try {
           for (const f of fs.readdirSync('./auth')) {
             if (f !== 'labels.json') fs.rmSync(`./auth/${f}`, { recursive: true, force: true });
