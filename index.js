@@ -86,9 +86,25 @@ async function isAllowed(sock, key) {
 }
 
 // ===== Gemini =====
-async function solveImage(base64, mimeType, caption) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
+// نماذج احتياطية تُجرَّب بالترتيب إذا كان النموذج الأساسي مزدحمًا (خطأ 503)
+const FALLBACK_MODELS = (process.env.FALLBACK_MODELS || 'gemini-3.6-flash,gemini-3.5-flash-lite')
+  .split(',').map((m) => m.trim()).filter(Boolean);
+const BUSY_REPLY = 'خدمة الذكاء الاصطناعي مزدحمة الآن، أعد إرسال الصورة بعد دقيقة.';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function askModel(model, body) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(90000),
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { res, data };
+}
+
+async function solveImage(base64, mimeType, caption) {
   const body = {
     system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
     contents: [{
@@ -102,60 +118,60 @@ async function solveImage(base64, mimeType, caption) {
   if (THINKING_LEVEL && THINKING_LEVEL !== 'off') {
     body.generationConfig = { thinkingConfig: { thinkingLevel: THINKING_LEVEL } };
   }
+
   const started = Date.now();
+  const models = [MODEL, ...FALLBACK_MODELS.filter((m) => m !== MODEL)];
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    let res, data;
-
-    try {
-      res = await fetch(url, {
-        signal: AbortSignal.timeout(90000),
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': GEMINI_KEY,
-        },
-        body: JSON.stringify(body),
-      });
-
-      data = await res.json();
-    } catch (e) {
-      console.log('Gemini - محاولة', attempt, e.cause?.code || e.name, e.message);
-
-      if (attempt >= 3) {
-        return 'تعذر الاتصال بخدمة Gemini. أرسل الصورة مرة أخرى بعد قليل.';
+  for (const model of models) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      let res, data;
+      try {
+        ({ res, data } = await askModel(model, body));
+      } catch (e) {
+        console.log(`Gemini [${model}] محاولة ${attempt}:`, e.cause?.code || e.name, e.message);
+        await sleep(3000 * attempt);
+        continue;
       }
 
-      await new Promise((r) => setTimeout(r, 5000 * attempt));
-      continue;
-    }
+      if (res.ok) {
+        const text = (data.candidates?.[0]?.content?.parts || [])
+          .filter((p) => p.text && !p.thought)
+          .map((p) => p.text)
+          .join('\n')
+          .trim();
+        console.log(`⏱️ Gemini [${model}] استغرق ${Math.round((Date.now() - started) / 1000)} ثانية`);
+        if (text) return text;
+        console.log(`⚠️ Gemini [${model}] أعاد ردًا فارغًا (${data.candidates?.[0]?.finishReason || 'بدون سبب'})`);
+        return 'لم أستطع قراءة السؤال، أرسل صورة أوضح.';
+      }
 
-    if (res.ok) {
-      console.log(`⏱️ Gemini استغرق ${Math.round((Date.now() - started) / 1000)} ثانية`);
-      return (data.candidates?.[0]?.content?.parts || [])
-        .filter((p) => p.text && !p.thought)
-        .map((p) => p.text)
-        .join('\n')
-        .trim();
-    }
+      const msg = data.error?.message || '';
+      console.log(`⚠️ Gemini [${model}] (${res.status}):`, msg);
 
-    console.log(`⚠️ Gemini (${res.status}):`, data.error?.message);
+      // إن رفض النموذج إعداد مستوى التفكير نعيد الطلب بدونه
+      if (res.status === 400 && body.generationConfig && /think/i.test(msg)) {
+        console.log('ℹ️ النموذج لا يدعم مستوى التفكير — سأكمل بدونه');
+        delete body.generationConfig;
+        attempt--;
+        continue;
+      }
 
-    // إن رفض النموذج إعداد مستوى التفكير نعيد الطلب بدونه
-    if (res.status === 400 && body.generationConfig && /think/i.test(data.error?.message || '')) {
-      console.log('ℹ️ النموذج لا يدعم مستوى التفكير — سأكمل بدونه');
-      delete body.generationConfig;
-      continue;
-    }
+      // 404 = النموذج غير موجود → جرّب التالي فورًا
+      if (res.status === 404) break;
 
-    if (res.status === 429 || res.status >= 500) {
-      await new Promise((r) => setTimeout(r, 5000 * attempt));
-    } else {
-      break;
+      // ازدحام أو خطأ مؤقت → انتظر قليلًا ثم أعد المحاولة، وبعدها انتقل للنموذج التالي
+      if (res.status === 429 || res.status >= 500) {
+        await sleep(3000 * attempt);
+        continue;
+      }
+
+      // أخطاء أخرى (مفتاح خاطئ مثلًا) لن تُحل بنموذج آخر
+      return 'حدث خطأ في خدمة الذكاء الاصطناعي. أبلغ صاحب البوت.';
     }
+    console.log(`↪️ الانتقال من ${model} إلى نموذج احتياطي`);
   }
 
-  return '';
+  return BUSY_REPLY;
 }
 
 // ===== طابور لكل محادثة =====
@@ -376,7 +392,7 @@ async function start() {
           console.log('3 - انتهى طلب Gemini');
           await sock.sendMessage(
             jid,
-            { text: answer || 'لم أستطع قراءة السؤال، أرسل صورة أوضح.' },
+            { text: answer || BUSY_REPLY },
             { quoted: msg },
           );
 
