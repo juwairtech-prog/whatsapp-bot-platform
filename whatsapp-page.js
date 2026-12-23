@@ -1,233 +1,165 @@
+// الصفحة الرئيسية للعميل: حالة الاشتراك، خطوات البدء، ربط واتساب، النشاط
 import qrTerminal from 'qrcode-terminal';
-import { beginWhatsAppLink, disconnectWhatsApp, getLinkStatus, setLabelName } from './whatsapp-link.js';
+import { beginWhatsAppLink, disconnectWhatsApp, getLinkStatus, isActiveCustomer } from './whatsapp-link.js';
+import { getAccount } from './customers.js';
+import { listKeys } from './ai-keys.js';
+import { listRules } from './rules.js';
+import { esc, flashFrom, fmtDateTime, page, readForm, redirect, send, sameOrigin, subscriptionInfo } from './ui.js';
 
-const messages = {
-  idle: 'اختر طريقة ربط واتساب للأعمال.',
-  connecting: 'جارٍ الاتصال بواتساب…',
-  waiting_qr: 'افتح واتساب للأعمال ← الأجهزة المرتبطة ← ربط جهاز، ثم امسح الرمز.',
-  waiting_code: 'افتح واتساب للأعمال ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف، ثم أدخل الكود.',
-  connected: 'واتساب متصل والبوت يعمل.',
-  closed: 'أُغلق الاتصال. يمكنك بدء محاولة جديدة.',
+const STATUS = {
+  idle: ['', 'غير مربوط'],
+  connecting: ['warn', 'جارٍ الاتصال…'],
+  waiting_qr: ['warn', 'بانتظار مسح الرمز'],
+  waiting_code: ['warn', 'بانتظار إدخال الكود'],
+  connected: ['ok', 'متصل ويعمل'],
+  closed: ['bad', 'غير متصل'],
 };
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, char => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;',
-    '"': '&quot;', "'": '&#39;',
-  })[char]);
-}
-
-// نحول مربعات المكتبة إلى رسم داخل الصفحة.
 function renderQr(value) {
   let drawing = '';
-
-  qrTerminal.generate(value, { small: false }, output => {
-    drawing = output;
-  });
-
-  const rows = drawing.split(/\r?\n/).map(line =>
-    [...line.matchAll(/\x1b\[(40|47)m {2}\x1b\[0m/g)].map(cell => cell[1] === '40')
-  ).filter(row => row.length);
-
+  qrTerminal.generate(value, { small: false }, (output) => { drawing = output; });
+  const rows = drawing.split(/\r?\n/)
+    .map((line) => [...line.matchAll(/\x1b\[(40|47)m {2}\x1b\[0m/g)].map((c) => c[1] === '40'))
+    .filter((r) => r.length);
   if (!rows.length) return '';
-
-  const width = Math.max(...rows.map(row => row.length));
-  const pixels = [];
-
-  rows.forEach((row, y) => {
-    row.forEach((black, x) => {
-      if (black) pixels.push(`M${x},${y}h1v1h-1z`);
-    });
-  });
-
-  if (!pixels.length) return '';
-
-  return `<svg class="qr" xmlns="http://www.w3.org/2000/svg"
-    viewBox="-4 -4 ${width + 8} ${rows.length + 8}"
+  const width = Math.max(...rows.map((r) => r.length));
+  const px = [];
+  rows.forEach((row, y) => row.forEach((black, x) => { if (black) px.push(`M${x},${y}h1v1h-1z`); }));
+  return `<svg class="qr" xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 ${width + 8} ${rows.length + 8}"
     role="img" aria-label="رمز ربط واتساب" shape-rendering="crispEdges">
-    <rect x="-4" y="-4" width="${width + 8}" height="${rows.length + 8}" fill="white"/>
-    <path d="${pixels.join('')}" fill="black"/>
-  </svg>`;
+    <rect x="-4" y="-4" width="${width + 8}" height="${rows.length + 8}" fill="#fff"/>
+    <path d="${px.join('')}" fill="#000"/></svg>`;
 }
 
-function connectedPanel(link) {
-  const s = link.summary || { labelFound: false, chats: 0, labels: [] };
-  const labelLine = s.labelFound
-    ? `التصنيف «<bdi>${escapeHtml(link.labelName)}</bdi>» فيه <strong>${s.chats}</strong> محادثة — البوت يرد على صور الأسئلة منها.`
-    : `لم يُعثر بعد على تصنيف باسم «<bdi>${escapeHtml(link.labelName)}</bdi>» في واتساب للأعمال.${s.labels.length ? ` التصنيفات الموجودة: <bdi>${s.labels.map(escapeHtml).join('، ')}</bdi>` : ''}`;
-  const last = link.lastActivity
-    ? `<p>آخر رد: <bdi dir="ltr">${escapeHtml(new Date(link.lastActivity).toLocaleString('ar'))}</bdi></p>`
+function linkForms() {
+  return `<form method="post" action="/whatsapp">
+      <input type="hidden" name="action" value="link"><input type="hidden" name="mode" value="phone">
+      <label for="phone">رقم واتساب للأعمال الذي سيعمل عليه البوت</label>
+      <input id="phone" name="phone" inputmode="tel" dir="ltr" placeholder="9665xxxxxxxx" required>
+      <p class="hint">بالصيغة الدولية مع مفتاح الدولة وبدون + أو صفر في البداية.</p>
+      <div class="actions"><button class="gold">احصل على كود الربط</button></div>
+    </form>
+    <details><summary>أو اربط بمسح رمز QR من جهاز آخر</summary>
+      <form method="post" action="/whatsapp"><input type="hidden" name="action" value="link"><input type="hidden" name="mode" value="qr">
+      <p class="hint">مناسب إذا فتحت هذه الصفحة من كمبيوتر أو جوال آخر.</p>
+      <div class="actions"><button class="soft">اعرض رمز QR</button></div></form>
+    </details>`;
+}
+
+function whatsappCard(link, active, rules) {
+  const [chip, label] = STATUS[link.status] || STATUS.idle;
+  let body = '';
+
+  if (link.status === 'waiting_code' && link.code) {
+    body = `<p>افتح <b>واتساب للأعمال</b> ← ⋮ ← <b>الأجهزة المرتبطة</b> ← <b>ربط جهاز</b> ← <b>الربط برقم الهاتف بدلًا من ذلك</b>، ثم أدخل الكود:</p>
+      <div class="code" dir="ltr">${esc(link.code.match(/.{1,4}/g)?.join('-') || link.code)}</div>
+      <p class="hint center">الصفحة تتحدث تلقائيًا. أدخل الكود خلال دقيقة.</p>`;
+  } else if (link.status === 'waiting_qr' && link.qr) {
+    body = `<p>واتساب للأعمال ← الأجهزة المرتبطة ← ربط جهاز، ثم امسح الرمز:</p>${renderQr(link.qr)}`;
+  } else if (link.status === 'connecting') {
+    body = `<p class="muted">${esc(link.message || 'جارٍ الاتصال بواتساب…')}</p>`;
+  } else if (link.status === 'connected') {
+    const s = link.summary || { labels: [], labelCounts: {} };
+    const labelRules = rules.filter((r) => r.target_type === 'label' && r.enabled);
+    const lines = labelRules.map((r) => {
+      const n = s.labelCounts[r.target_value];
+      return n === undefined
+        ? `<li>⚠️ التصنيف «<bdi>${esc(r.target_value)}</bdi>» غير موجود في واتساب للأعمال — أنشئه بنفس الاسم.</li>`
+        : `<li>✅ «<bdi>${esc(r.target_value)}</bdi>»: ${n} محادثة ← ${esc(r.name)}</li>`;
+    }).join('');
+    body = `<p>البوت يرد على المحادثات الموجودة في التصنيفات التي لها تخصيص.</p>
+      ${lines ? `<ul style="padding-inline-start:18px;margin:8px 0">${lines}</ul>` : '<div class="alert warn">لا يوجد تخصيص لأي تصنيف بعد. أنشئ تخصيصًا من صفحة «التخصيصات».</div>'}
+      ${s.labels.length ? `<p class="hint">التصنيفات الموجودة في واتساب: <bdi>${s.labels.map(esc).join('، ')}</bdi></p>` : ''}
+      <form method="post" action="/whatsapp" onsubmit="return confirm('فصل البوت عن هذا الرقم؟')">
+        <input type="hidden" name="action" value="disconnect">
+        <div class="actions"><button class="danger small">فصل واتساب</button></div>
+      </form>`;
+  } else {
+    body = `${link.message ? `<div class="alert warn">${esc(link.message)}</div>` : ''}
+      ${active ? linkForms() : '<p class="muted">سيتاح ربط واتساب بعد تفعيل اشتراكك.</p>'}`;
+  }
+
+  return `<section class="card">
+    <div class="item-head"><h2>واتساب</h2><span class="chip ${chip}">${label}</span></div>${body}</section>`;
+}
+
+function activityCard(activity) {
+  const last = activity.lastReply
+    ? `<p>آخر رد: ${esc(fmtDateTime(activity.lastReply.at))} — ${esc(activity.lastReply.rule)} (${Math.round(activity.lastReply.ms / 1000)} ث، <bdi dir="ltr">${esc(activity.lastReply.model)}</bdi>)</p>`
+    : '<p class="muted">لم يرد البوت على أي سؤال منذ آخر تشغيل.</p>';
+  const err = activity.lastError
+    ? `<div class="alert bad">آخر مشكلة (${esc(fmtDateTime(activity.lastError.at))}): ${esc(activity.lastError.note)} — ${esc(activity.lastError.rule)}</div>`
     : '';
-  return `<div class="panel"><p>${labelLine}</p>${last}
-    <p class="hint">لتفعيل البوت لشخص: أضف محادثته إلى هذا التصنيف من واتساب للأعمال. لإيقافه: أزلها من التصنيف.</p>
-    <form method="post" action="/whatsapp" onsubmit="return confirm('فصل البوت عن هذا الرقم؟')">
-      <input type="hidden" name="action" value="disconnect">
-      <button class="danger">فصل واتساب</button>
-    </form></div>`;
+  return `<section class="card"><h2>النشاط</h2>
+    <div class="stats"><div class="stat"><b>${activity.replies || 0}</b><span>ردود منذ آخر تشغيل</span></div></div>
+    ${last}${err}</section>`;
 }
 
-function labelForm(link) {
-  return `<form class="alternative" method="post" action="/whatsapp">
-      <input type="hidden" name="action" value="label">
-      <label for="label">اسم التصنيف الذي يرد البوت على محادثاته</label>
-      <input id="label" name="label" maxlength="60" value="${escapeHtml(link.labelName || '')}" required>
-      <button class="primary">حفظ التصنيف</button>
-    </form>`;
-}
-
-function render(res, user, link, error = '') {
+function render(req, res, user, flash) {
+  const account = getAccount(user.id);
+  const sub = subscriptionInfo(account);
+  const active = isActiveCustomer(user.id);
+  const link = getLinkStatus(user.id);
+  const keys = listKeys(user.id);
+  const rules = listRules(user.id);
   const waiting = ['connecting', 'waiting_qr', 'waiting_code'].includes(link.status);
-  const canStart = ['idle', 'closed'].includes(link.status);
-  const qr = link.status === 'waiting_qr' && link.qr ? renderQr(link.qr) : '';
-  const code = link.status === 'waiting_code' && link.code
-    ? escapeHtml(link.code.match(/.{1,4}/g).join('-'))
-    : '';
 
-  res.writeHead(error ? 400 : 200, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'Referrer-Policy': 'same-origin',
-  });
+  const steps = `<section class="card"><h2>ابدأ في 3 خطوات</h2><ol class="steps">
+    <li class="${keys.length || rules.some((r) => r.key_id === 0) ? 'done' : ''}"><b>أضف مفتاح ذكاء</b> — Gemini مجاني. <a href="/keys">مفاتيح الذكاء</a></li>
+    <li class="${rules.length ? 'done' : ''}"><b>أنشئ تخصيصًا</b> لتصنيف في واتساب (مثل «اختبار») وحدد طريقة الرد. <a href="/rules">التخصيصات</a></li>
+    <li class="${link.status === 'connected' ? 'done' : ''}"><b>اربط رقم واتساب للأعمال</b> من الأسفل، ثم ضع محادثات الطلاب في التصنيف.</li>
+  </ol></section>`;
 
-  res.end(`<!doctype html>
-<html lang="ar" dir="rtl">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  ${waiting ? '<meta http-equiv="refresh" content="5;url=/whatsapp">' : ''}
-  <title>ربط واتساب | لوحة البوت</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin:0; background:#edf0f4; color:#17243a; font:1rem/1.7 system-ui,sans-serif; }
-    header { padding:16px 5%; background:#14233c; color:white; }
-    nav,main { width:min(100%,600px); margin:auto; }
-    nav { display:flex; justify-content:space-between; align-items:center; gap:12px; }
-    main { padding:24px 16px; }
-    section { background:#fffefd; border:1px solid #d8dde5; border-radius:16px; padding:22px; }
-    h1 { margin:0 0 10px; font-size:1.55rem; }
-    p { margin:8px 0 18px; }
-    label { display:block; font-weight:650; margin-bottom:6px; }
-    input,button { font:inherit; border-radius:9px; }
-    input { width:100%; padding:10px 12px; border:1px solid #959fb0; min-height:48px; }
-    button { min-height:44px; padding:8px 16px; border:0; cursor:pointer; background:#243b62; color:white; }
-    .primary { width:100%; margin-top:10px; }
-    .alternative { margin-top:20px; padding-top:16px; border-top:1px solid #d8dde5; }
-    .alternative button { background:#f2e9ed; color:#5d2941; }
-    .code { text-align:center; font:700 2rem/1.6 monospace; letter-spacing:.12em; }
-    .qr { display:block; width:min(100%,320px); margin:12px auto; }
-    .error { color:#902a45; }
-    .panel { background:#eef6f0; border:1px solid #bfdcc8; border-radius:12px; padding:14px; margin:12px 0; }
-    .hint { color:#586579; font-size:.92rem; }
-    .danger { background:#97324a; }
-  </style>
-</head>
-<body>
-  <header><nav>
-    <strong>لوحة البوت</strong>
-    <form method="post" action="/logout"><button>خروج</button></form>
-  </nav></header>
-  <main><section>
-    <h1>ربط واتساب للأعمال</h1>
-    <p>حساب العميل: <bdi>${escapeHtml(user.username)}</bdi></p>
-    ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ''}
-    <p role="status">${escapeHtml(link.message || messages[link.status] || '')}</p>
-    ${code ? `<div class="code" dir="ltr">${code}</div>` : ''}
-    ${qr}
-    ${link.status === 'connected' ? connectedPanel(link) : ''}
-    ${labelForm(link)}
-    ${canStart ? `
-      <form method="post" action="/whatsapp">
-        <input type="hidden" name="mode" value="phone">
-        <label for="phone">رقم واتساب مع مفتاح الدولة</label>
-        <input id="phone" name="phone" type="tel" dir="ltr"
-               autocomplete="tel" maxlength="24" placeholder="+967…" required>
-        <button class="primary">احصل على كود الربط</button>
-      </form>
-      <form class="alternative" method="post" action="/whatsapp">
-        <input type="hidden" name="mode" value="qr">
-        <button>اعرض رمز QR</button>
-      </form>` : ''}
-  </section></main>
-</body>
-</html>`);
+  const subCard = `<div class="alert ${sub.chip === 'ok' ? 'ok' : sub.chip === 'warn' ? 'warn' : 'bad'}">
+    <b>الاشتراك: ${esc(sub.text)}</b> — ${esc(sub.detail)}</div>`;
+
+  const body = `${waiting ? '<meta http-equiv="refresh" content="5">' : ''}
+    <h1>أهلًا ${esc(user.username)} 👋</h1><p class="sub">لوحة تحكم البوت الخاص بك</p>
+    ${subCard}
+    ${!(keys.length && rules.length && link.status === 'connected') ? steps : ''}
+    <div class="grid">${whatsappCard(link, active, rules)}${activityCard(link.activity || {})}</div>`;
+
+  send(res, page(user, '/whatsapp', 'الرئيسية', body, { flash }));
 }
 
 export async function handleWhatsAppPage(req, res, user, publicOrigin) {
-  if (!user) {
-    res.writeHead(303, { Location: '/login' }).end();
-    return;
-  }
-
-  if (user.role !== 'customer') {
-    res.writeHead(403).end();
+  if (!user || user.role !== 'customer') {
+    redirect(res, '/login');
     return;
   }
 
   if (req.method === 'GET') {
-    render(res, user, getLinkStatus(user.id));
+    render(req, res, user, flashFrom(req));
     return;
   }
 
-  if (req.method !== 'POST') {
-    res.writeHead(405, { Allow: 'GET, POST' }).end();
-    return;
-  }
-
-  if (req.headers.origin !== publicOrigin) {
+  if (req.method !== 'POST' || !sameOrigin(req, publicOrigin)) {
     res.writeHead(403).end();
     return;
   }
 
-  if (req.headers['content-type']?.split(';')[0].trim() !== 'application/x-www-form-urlencoded') {
-    res.writeHead(415).end();
+  let form;
+  try {
+    form = await readForm(req, 4096);
+  } catch (e) {
+    redirect(res, '/whatsapp', { type: 'bad', text: e.message });
     return;
   }
 
-  const chunks = [];
-  let length = 0;
-
-  for await (const chunk of req) {
-    length += chunk.length;
-    if (length > 1024) {
-      res.writeHead(413).end();
+  try {
+    const action = form.get('action');
+    if (action === 'disconnect') {
+      await disconnectWhatsApp(user.id);
+      redirect(res, '/whatsapp', { text: 'تم فصل واتساب.' });
       return;
     }
-    chunks.push(chunk);
-  }
-
-  const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
-  const action = form.get('action') || 'link';
-
-  if (action === 'label') {
-    try {
-      setLabelName(user.id, form.get('label'));
-    } catch (error) {
-      render(res, user, getLinkStatus(user.id), error.message);
+    if (action === 'link') {
+      await beginWhatsAppLink(user.id, form.get('mode'), form.get('phone') || '');
+      redirect(res, '/whatsapp');
       return;
     }
-    res.writeHead(303, { Location: '/whatsapp' }).end();
-    return;
+    redirect(res, '/whatsapp');
+  } catch (e) {
+    redirect(res, '/whatsapp', { type: 'bad', text: e.message });
   }
-
-  if (action === 'disconnect') {
-    await disconnectWhatsApp(user.id);
-    res.writeHead(303, { Location: '/whatsapp' }).end();
-    return;
-  }
-
-  const mode = form.get('mode');
-  const phone = (form.get('phone') || '').trim();
-
-  if (!['phone', 'qr'].includes(mode)) {
-    render(res, user, getLinkStatus(user.id), 'اختر طريقة الربط.');
-    return;
-  }
-
-  if (mode === 'phone' && !/^[1-9]\d{6,14}$/.test(phone.replace(/[\s()+-]/g, ''))) {
-    render(res, user, getLinkStatus(user.id), 'اكتب الرقم بالأرقام الإنجليزية مع مفتاح الدولة.');
-    return;
-  }
-
-  await beginWhatsAppLink(user.id, mode, phone);
-  res.writeHead(303, { Location: '/whatsapp' }).end();
 }

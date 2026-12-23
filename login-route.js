@@ -1,24 +1,36 @@
-import { readFileSync } from 'node:fs';
 import { authenticate } from './authenticate.js';
 import { sessionLifetimeSeconds } from './sessions.js';
+import { db } from './db.js';
+import { authPage, esc } from './ui.js';
 
-const loginPage = readFileSync(new URL('./login.html', import.meta.url), 'utf8');
+export const signupOpen = () => process.env.ALLOW_SIGNUP !== '0';
+
+function loginForm(message, username = '') {
+  return `<div class="card">
+  <h1 class="center">تسجيل الدخول</h1>
+  ${message ? `<div class="alert bad" role="alert">${message}</div>` : ''}
+  <form id="login-form" method="post" action="/login" autocomplete="on">
+    <label for="username">اسم المستخدم</label>
+    <input id="username" name="username" autocomplete="username" required value="${esc(username)}" dir="auto">
+    <label for="password">كلمة المرور</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <div class="actions"><button class="gold" style="width:100%">دخول</button></div>
+  </form>
+  ${signupOpen() ? '<p class="center muted" style="margin:14px 0 0">ليس لديك حساب؟ <a href="/register">أنشئ حسابًا جديدًا</a></p>' : ''}
+</div>`;
+}
 const attempts = new Map();
 const windowMs = 10 * 60 * 1000;
 let activeChecks = 0;
 
 function showLogin(res, status = 200, message = '') {
-  const notice = message
-    ? `<p role="alert" style="color:#97324a">${message}</p>`
-    : '';
-
   res.writeHead(status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
   });
-  res.end(loginPage.replace('<form id="login-form"', `${notice}<form id="login-form"`));
+  res.end(authPage('تسجيل الدخول', loginForm(message)));
 }
 
 function allowAttempt(name) {
@@ -100,6 +112,7 @@ export async function handleLogin(req, res, publicOrigin) {
     }
 
     attempts.delete(name.toLowerCase());
+    db.prepare('UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE username = ?').run(name);
     res.writeHead(303, {
       Location: '/dashboard',
       'Cache-Control': 'no-store',

@@ -5,6 +5,10 @@ import { endSession, getSessionUser } from './sessions.js';
 import { handleCustomers } from './customer-page.js';
 import { handleWhatsAppPage } from './whatsapp-page.js';
 import { resumeAllSessions } from './whatsapp-link.js';
+import { handleRegister } from './register-route.js';
+import { handleKeysPage } from './keys-page.js';
+import { handleRulesPage } from './rules-page.js';
+import { handleAccountPage } from './account-page.js';
 
 const port = Number(process.env.PORT || 3000);
 const domain = process.env.RAILWAY_PUBLIC_DOMAIN;
@@ -43,6 +47,11 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (path === '/register') {
+    await handleRegister(req, res, publicOrigin);
+    return;
+  }
+
   if (path === '/logout' && req.method === 'POST') {
     if (req.headers.origin !== publicOrigin) {
       res.writeHead(403).end();
@@ -71,6 +80,21 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (path === '/keys') {
+    await handleKeysPage(req, res, user, publicOrigin);
+    return;
+  }
+
+  if (path === '/rules') {
+    await handleRulesPage(req, res, user, publicOrigin);
+    return;
+  }
+
+  if (path === '/account') {
+    await handleAccountPage(req, res, user, publicOrigin);
+    return;
+  }
+
   if ((path === '/' || path === '/dashboard') && req.method === 'GET') {
     if (!user) {
       redirect(res, '/login');
@@ -89,7 +113,7 @@ await ensureAdmin();
 
 const server = createServer((req, res) => {
   handleRequest(req, res).catch((error) => {
-    console.error('تعذّر إكمال طلب لوحة التحكم:', error.name);
+    console.error('تعذّر إكمال طلب لوحة التحكم:', error.name, error.message);
 
     if (res.headersSent) {
       res.destroy();

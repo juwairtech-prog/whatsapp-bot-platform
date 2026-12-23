@@ -1,106 +1,61 @@
-// محرك البوت المشترك: يربط جلسة واتساب لأي عميل بمنطق حل صور الأسئلة عبر Gemini.
+// محرك «بوت حڪيم»: يربط جلسة واتساب للعميل بتخصيصاته ويرد على الأسئلة
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as B from '@whiskeysockets/baileys';
+import { askAI } from './ai-providers.js';
+import { getKeySecret } from './ai-keys.js';
+import { countReply, listRules, PLATFORM_KEY_ID, platformKeyAllowed, readReferencePdf } from './rules.js';
 
 const { downloadMediaMessage, normalizeMessageContent } = B;
 
-const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
-const MODEL = process.env.MODEL || 'gemini-flash-latest';
-const THINKING_LEVEL = (process.env.THINKING_LEVEL || 'low').trim();
-const FALLBACK_MODELS = (process.env.FALLBACK_MODELS || 'gemini-3.6-flash,gemini-3.5-flash-lite')
-  .split(',').map((m) => m.trim()).filter(Boolean);
-
-export const DEFAULT_LABEL = 'اختبار';
-const BUSY_REPLY = 'خدمة الذكاء الاصطناعي مزدحمة الآن، أعد إرسال الصورة بعد دقيقة.';
-const SYSTEM_PROMPT = process.env.SYSTEM_PROMPT || `أنت مساعد يحل الأسئلة من الصور.
-- اقرأ السؤال في الصورة بدقة.
-- اختيار من متعدد: اكتب رمز الإجابة الصحيحة ونصها، ثم سطر تعليل قصير.
-- صح/خطأ: اكتب (صح) أو (خطأ) مع سطر تعليل.
-- سؤال مقالي أو مسألة: أعطِ الحل باختصار وبخطوات واضحة.
+const BASE_PROMPT = `أنت «حكيم»، مساعد يحل أسئلة الطلاب المرسلة كصور أو نصوص.
+- اقرأ السؤال بدقة تامة قبل الإجابة.
 - إن كان في الصورة أكثر من سؤال: أجب عن كل سؤال برقمه.
-- أجب بلغة السؤال، بدون مقدمات، وبدون تنسيق Markdown.`;
+- أجب بلغة السؤال، بدون مقدمات أو عبارات ترحيب، وبدون تنسيق Markdown (لا نجوم ولا علامات #).`;
 
-if (!GEMINI_KEY) {
-  console.log('⚠️ GEMINI_API_KEY غير مضبوط في لوحة التحكم — البوت لن يستطيع الرد على الصور.');
-}
+const STYLE_PROMPTS = {
+  answer: `- اكتب الإجابة النهائية فقط بدون أي تعليل أو شرح.
+- اختيار من متعدد: رمز الخيار الصحيح ونصه فقط. صح/خطأ: (صح) أو (خطأ) فقط.`,
+  brief: `- اختيار من متعدد: رمز الإجابة الصحيحة ونصها، ثم سطر تعليل قصير.
+- صح/خطأ: (صح) أو (خطأ) مع سطر تعليل.
+- سؤال مقالي أو مسألة: الحل باختصار وبخطوات واضحة.`,
+  detailed: `- اشرح الحل خطوة بخطوة بأسلوب واضح يفهمه الطالب، ثم اكتب «الإجابة النهائية:» في سطر مستقل.`,
+};
+
+export const MESSAGES = {
+  busy: 'خدمة الذكاء الاصطناعي مزدحمة الآن، أعد إرسال السؤال بعد دقيقة.',
+  failed: 'تعذر حل السؤال الآن، حاول بعد قليل.',
+  unreadable: 'لم أستطع قراءة السؤال، أرسل صورة أوضح.',
+};
+
+const ERROR_NOTES = {
+  auth: 'مفتاح الذكاء مرفوض — تحقق منه في صفحة «مفاتيح الذكاء».',
+  quota: 'رصيد مفتاح الذكاء انتهى أو تجاوز الحد — اشحن الرصيد أو استخدم مفتاحًا آخر.',
+  bad_model: 'اسم النموذج غير صحيح — اتركه فارغًا ليختار البوت تلقائيًا.',
+  busy: 'مزود الذكاء كان مزدحمًا.',
+  other: 'خطأ من مزود الذكاء.',
+};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const numOf = (jid = '') => jid.split('@')[0].split(':')[0];
 
-// ===== Gemini مع نماذج احتياطية عند الازدحام =====
-async function askModel(model, body) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(90000),
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  return { res, data };
+function buildSystem(rule) {
+  let system = `${BASE_PROMPT}\n${STYLE_PROMPTS[rule.reply_style] || STYLE_PROMPTS.brief}`;
+  if (rule.instructions.trim()) system += `\n\nتعليمات إضافية من صاحب الخدمة (التزم بها):\n${rule.instructions.trim()}`;
+  if (rule.reference_text.trim()) {
+    system += `\n\nاعتمد على المرجع التالي في الإجابة متى كان السؤال منه:\n<المرجع>\n${rule.reference_text.trim()}\n</المرجع>`;
+  }
+  if (rule.reference_file) system += '\n\nمرفق مع السؤال ملف PDF هو مرجع المقرر؛ اعتمد عليه في الإجابة متى كان السؤال منه.';
+  return system;
 }
 
-export async function solveImage(base64, mimeType, caption, tag = '') {
-  if (!GEMINI_KEY) return 'البوت غير مهيأ بعد. أبلغ صاحب الخدمة.';
-
-  const body = {
-    system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-    contents: [{
-      role: 'user',
-      parts: [
-        { inline_data: { mime_type: mimeType, data: base64 } },
-        { text: caption ? `ملاحظة المرسل: ${caption}\n\nحل السؤال.` : 'حل السؤال.' },
-      ],
-    }],
-  };
-  if (THINKING_LEVEL && THINKING_LEVEL !== 'off') {
-    body.generationConfig = { thinkingConfig: { thinkingLevel: THINKING_LEVEL } };
+function resolveKey(userId, rule) {
+  if (rule.key_id === PLATFORM_KEY_ID) {
+    return platformKeyAllowed() ? { provider: 'gemini', key: process.env.GEMINI_API_KEY } : null;
   }
-
-  const started = Date.now();
-  const models = [MODEL, ...FALLBACK_MODELS.filter((m) => m !== MODEL)];
-
-  for (const model of models) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      let res, data;
-      try {
-        ({ res, data } = await askModel(model, body));
-      } catch (e) {
-        console.log(`${tag} Gemini [${model}] محاولة ${attempt}:`, e.cause?.code || e.name);
-        await sleep(3000 * attempt);
-        continue;
-      }
-
-      if (res.ok) {
-        const text = (data.candidates?.[0]?.content?.parts || [])
-          .filter((p) => p.text && !p.thought)
-          .map((p) => p.text)
-          .join('\n')
-          .trim();
-        console.log(`${tag} ⏱️ Gemini [${model}] ${Math.round((Date.now() - started) / 1000)} ثانية`);
-        return text || 'لم أستطع قراءة السؤال، أرسل صورة أوضح.';
-      }
-
-      const msg = data.error?.message || '';
-      console.log(`${tag} ⚠️ Gemini [${model}] (${res.status}):`, msg);
-
-      if (res.status === 400 && body.generationConfig && /think/i.test(msg)) {
-        delete body.generationConfig;
-        attempt--;
-        continue;
-      }
-      if (res.status === 404) break;
-      if (res.status === 429 || res.status >= 500) {
-        await sleep(3000 * attempt);
-        continue;
-      }
-      return 'حدث خطأ في خدمة الذكاء الاصطناعي. أبلغ صاحب الخدمة.';
-    }
-  }
-  return BUSY_REPLY;
+  return rule.key_id ? getKeySecret(userId, rule.key_id) : null;
 }
 
-// ===== تخزين التصنيفات لكل عميل داخل مجلد جلسته =====
 function loadLabels(dir) {
   try {
     return JSON.parse(readFileSync(join(dir, 'labels.json'), 'utf8'));
@@ -109,15 +64,11 @@ function loadLabels(dir) {
   }
 }
 
-const numOf = (jid = '') => jid.split('@')[0].split(':')[0];
-
 /**
  * يربط منطق البوت بجلسة واتساب.
- * @param sock جلسة Baileys
- * @param opts { dir, tag, getLabelName, onActivity }
- * @returns دالة تعيد ملخص الحالة (عدد المحادثات في التصنيف…)
+ * opts: { userId, dir, tag, isActive(), onEvent(type, info) }
  */
-export function attachBot(sock, { dir, tag, getLabelName, onActivity = () => {} }) {
+export function attachBot(sock, { userId, dir, tag, isActive, onEvent = () => {} }) {
   const store = loadLabels(dir);
   const save = () => {
     try {
@@ -126,26 +77,6 @@ export function attachBot(sock, { dir, tag, getLabelName, onActivity = () => {} 
       console.error(`${tag} تعذر حفظ التصنيفات:`, e.message);
     }
   };
-
-  const targetIds = () => {
-    const name = (getLabelName() || DEFAULT_LABEL).trim();
-    return Object.entries(store.labels)
-      .filter(([, n]) => (n || '').trim() === name)
-      .map(([id]) => id);
-  };
-
-  async function isAllowed(key) {
-    const jids = [key.remoteJid, key.remoteJidAlt].filter(Boolean);
-    try {
-      const lm = sock.signalRepository?.lidMapping;
-      for (const j of [...jids]) {
-        const other = j.endsWith('@lid') ? await lm?.getPNForLID(j) : await lm?.getLIDForPN(j);
-        if (other) jids.push(other);
-      }
-    } catch {}
-    const nums = new Set(jids.map(numOf));
-    return targetIds().some((id) => (store.chats[id] || []).some((j) => nums.has(numOf(j))));
-  }
 
   sock.ev.on('labels.edit', (l) => {
     if (l.deleted) delete store.labels[l.id];
@@ -162,6 +93,38 @@ export function attachBot(sock, { dir, tag, getLabelName, onActivity = () => {} 
     save();
   });
 
+  async function numbersOf(key) {
+    const jids = [key.remoteJid, key.remoteJidAlt].filter(Boolean);
+    try {
+      const lm = sock.signalRepository?.lidMapping;
+      for (const j of [...jids]) {
+        const other = j.endsWith('@lid') ? await lm?.getPNForLID(j) : await lm?.getLIDForPN(j);
+        if (other) jids.push(other);
+      }
+    } catch {}
+    return new Set(jids.map(numOf));
+  }
+
+  function chatLabels(nums) {
+    const names = new Set();
+    for (const [id, chats] of Object.entries(store.chats)) {
+      if ((chats || []).some((j) => nums.has(numOf(j))) && store.labels[id]) {
+        names.add(store.labels[id].trim());
+      }
+    }
+    return names;
+  }
+
+  // تخصيص الرقم المحدد أولًا، ثم تخصيص التصنيف
+  function findRule(nums) {
+    const rules = listRules(userId).filter((r) => r.enabled);
+    const byChat = rules.find((r) => r.target_type === 'chat'
+      && r.target_value.split(',').some((n) => nums.has(n)));
+    if (byChat) return byChat;
+    const labels = chatLabels(nums);
+    return rules.find((r) => r.target_type === 'label' && labels.has(r.target_value.trim())) || null;
+  }
+
   const queues = new Map();
   const enqueue = (id, task) => {
     const next = (queues.get(id) || Promise.resolve())
@@ -174,43 +137,93 @@ export function attachBot(sock, { dir, tag, getLabelName, onActivity = () => {} 
   };
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return;
+    if (type !== 'notify' || !isActive()) return;
 
     for (const msg of messages) {
       try {
         const jid = msg.key.remoteJid;
-        if (!jid || msg.key.fromMe || jid.endsWith('@g.us') || jid === 'status@broadcast') continue;
+        if (!jid || msg.key.fromMe || jid.endsWith('@g.us') || jid.endsWith('@newsletter') || jid === 'status@broadcast') continue;
 
         const content = normalizeMessageContent(msg.message);
-        const img = content?.imageMessage ||
-          (content?.documentMessage?.mimetype?.startsWith('image/') ? content.documentMessage : null);
-        if (!img) continue;
-        if (!(await isAllowed(msg.key))) continue;
+        const img = content?.imageMessage
+          || (content?.documentMessage?.mimetype?.startsWith('image/') ? content.documentMessage : null);
+        const text = (content?.conversation || content?.extendedTextMessage?.text || '').trim();
+        if (!img && !text) continue;
 
-        enqueue(jid, async () => {
-          console.log(`${tag} 📩 صورة سؤال`);
-          await sock.sendPresenceUpdate('composing', jid).catch(() => {});
-          const buffer = await downloadMediaMessage(msg, 'buffer', {}, {
-            reuploadRequest: sock.updateMediaMessage,
-          });
-          const answer = await solveImage(buffer.toString('base64'), img.mimetype || 'image/jpeg', img.caption, tag);
-          await sock.sendMessage(jid, { text: answer || BUSY_REPLY }, { quoted: msg });
-          await sock.sendPresenceUpdate('paused', jid).catch(() => {});
-          onActivity();
-          console.log(`${tag} ✅ تم الرد`);
-        });
+        const nums = await numbersOf(msg.key);
+        const rule = findRule(nums);
+        if (!rule) continue;
+        if (!img && (!rule.answer_text || text.length < 3)) continue;
+
+        enqueue(jid, () => handle(msg, jid, rule, img, text));
       } catch (e) {
         console.error(`${tag} خطأ:`, e.message);
       }
     }
   });
 
-  return () => {
-    const ids = targetIds();
-    return {
-      labelFound: ids.length > 0,
-      chats: ids.reduce((s, id) => s + (store.chats[id]?.length || 0), 0),
-      labels: Object.values(store.labels),
-    };
-  };
+  async function handle(msg, jid, rule, img, text) {
+    const started = Date.now();
+    sock.sendPresenceUpdate('composing', jid).catch(() => {});
+
+    const creds = resolveKey(userId, rule);
+    let reply;
+
+    if (!creds) {
+      onEvent('error', { rule: rule.name, note: 'التخصيص بدون مفتاح ذكاء صالح.' });
+      reply = MESSAGES.failed;
+    } else {
+      try {
+        let image = null;
+        if (img) {
+          const buffer = await downloadMediaMessage(msg, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage });
+          image = { base64: buffer.toString('base64'), mime: img.mimetype || 'image/jpeg' };
+        }
+        const caption = img?.caption?.trim();
+        const prompt = image
+          ? (caption ? `ملاحظة المرسل: ${caption}\n\nحل السؤال الموجود في الصورة.` : 'حل السؤال الموجود في الصورة.')
+          : `السؤال:\n${text}`;
+
+        const result = await askAI({
+          provider: creds.provider,
+          key: creds.key,
+          model: rule.model,
+          speed: rule.speed,
+          system: buildSystem(rule),
+          prompt,
+          image: image || undefined,
+          reference: rule.reference_file ? { pdf: readReferencePdf(userId, rule.id) } : null,
+        });
+
+        reply = result.text || MESSAGES.unreadable;
+        console.log(`${tag} ⏱️ ${result.model} ${Math.round(result.ms / 1000)}ث`);
+        countReply(rule.id);
+        onEvent('reply', { rule: rule.name, model: result.model, ms: result.ms });
+      } catch (e) {
+        const kind = e.kind || 'other';
+        console.log(`${tag} ⚠️ ${kind}: ${String(e.message).slice(0, 200)}`);
+        onEvent('error', { rule: rule.name, note: ERROR_NOTES[kind] || ERROR_NOTES.other });
+        reply = kind === 'busy' ? MESSAGES.busy : MESSAGES.failed;
+      }
+    }
+
+    // تأخير الرد حسب التخصيص (يُحسب منه وقت الحل نفسه)
+    const delay = (rule.delay_min + Math.random() * (rule.delay_max - rule.delay_min)) * 1000;
+    const wait = delay - (Date.now() - started);
+    if (wait > 0) {
+      sock.sendPresenceUpdate('composing', jid).catch(() => {});
+      await sleep(wait);
+    }
+
+    await sock.sendMessage(jid, { text: reply }, rule.quote_reply ? { quoted: msg } : {});
+    sock.sendPresenceUpdate('paused', jid).catch(() => {});
+  }
+
+  // ملخص للوحة التحكم
+  return () => ({
+    labels: Object.values(store.labels).filter(Boolean),
+    labelCounts: Object.fromEntries(
+      Object.entries(store.labels).map(([id, name]) => [name, store.chats[id]?.length || 0]),
+    ),
+  });
 }

@@ -3,61 +3,55 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import * as B from '@whiskeysockets/baileys';
 import pino from 'pino';
-import { db } from './db.js';
-import { attachBot, DEFAULT_LABEL } from './bot-engine.js';
+import { db, subscriptionActive } from './db.js';
+import { attachBot } from './bot-engine.js';
 
 const makeSocket = B.makeWASocket || B.default;
 const logger = pino({ level: 'silent' });
 const sessionsDir = resolve(process.env.DATA_DIR || './auth', 'whatsapp');
 const links = new Map();
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS bot_settings (
-    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    label_name TEXT NOT NULL DEFAULT '${DEFAULT_LABEL}'
-  );
-`);
+// نجلب إصدار واتساب مرة واحدة فقط (يسرّع إعادة الاتصال)
+let waVersion;
+B.fetchLatestBaileysVersion().then((v) => { waVersion = v.version; }).catch(() => {});
 
-function isActiveCustomer(userId) {
-  return !!db.prepare(`
-    SELECT id FROM users WHERE id = ? AND role = 'customer' AND status = 'active'
+// العميل فعّال = الحساب غير موقوف والاشتراك ساري
+export function isActiveCustomer(userId) {
+  const user = db.prepare(`
+    SELECT status, expires_at FROM users WHERE id = ? AND role = 'customer'
   `).get(userId);
+  return subscriptionActive(user);
+}
+
+function assertCustomer(userId) {
+  const exists = Number.isSafeInteger(userId) && userId > 0
+    && db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'customer' AND status = 'active'").get(userId);
+  if (!exists) throw new Error('حساب العميل غير موجود.');
 }
 
 function assertActiveCustomer(userId) {
-  if (!Number.isSafeInteger(userId) || userId < 1 || !isActiveCustomer(userId)) {
-    throw new Error('حساب العميل غير فعّال.');
-  }
+  assertCustomer(userId);
+  if (!isActiveCustomer(userId)) throw new Error('اشتراكك غير فعّال. تواصل مع المدير لتفعيله.');
 }
 
-export function getLabelName(userId) {
-  return db.prepare('SELECT label_name FROM bot_settings WHERE user_id = ?').get(userId)?.label_name
-    || DEFAULT_LABEL;
-}
-
-export function setLabelName(userId, name) {
-  assertActiveCustomer(userId);
-  const label = String(name || '').trim();
-  if (!label || label.length > 60) throw new Error('اكتب اسم تصنيف من 1 إلى 60 حرفًا.');
-  db.prepare(`
-    INSERT INTO bot_settings (user_id, label_name) VALUES (?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET label_name = excluded.label_name
-  `).run(userId, label);
+// آخر الأحداث لكل عميل (آخر رد، آخر خطأ) — في الذاكرة
+const activity = new Map();
+export function getActivity(userId) {
+  return activity.get(userId) || { replies: 0 };
 }
 
 export function getLinkStatus(userId) {
-  assertActiveCustomer(userId);
+  assertCustomer(userId);
   const link = links.get(userId);
-  if (!link) return { status: 'idle', labelName: getLabelName(userId) };
+  if (!link) return { status: 'idle', activity: getActivity(userId) };
 
   return {
     status: link.status,
     qr: link.qr,
     code: link.code,
     message: link.message,
-    labelName: getLabelName(userId),
     summary: link.status === 'connected' && link.summary ? link.summary() : null,
-    lastActivity: link.lastActivity,
+    activity: getActivity(userId),
   };
 }
 
@@ -92,7 +86,6 @@ async function startSession(userId, mode, number = '') {
     message: '',
     socket: null,
     summary: null,
-    lastActivity: null,
     retries: 0,
   };
   links.set(userId, link);
@@ -118,12 +111,13 @@ async function startSession(userId, mode, number = '') {
 
     const connect = () => {
       if (!isActiveCustomer(userId)) {
-        closeLink('حساب العميل موقوف.');
+        closeLink('الاشتراك منتهي أو الحساب موقوف.');
         return;
       }
 
       const sock = makeSocket({
         auth: state,
+        version: waVersion,
         browser: B.Browsers.macOS('Chrome'),
         logger,
         syncFullHistory: false,
@@ -132,10 +126,21 @@ async function startSession(userId, mode, number = '') {
       link.socket = sock;
 
       link.summary = attachBot(sock, {
+        userId,
         dir: directory,
         tag,
-        getLabelName: () => getLabelName(userId),
-        onActivity: () => { link.lastActivity = new Date().toISOString(); },
+        isActive: () => isActiveCustomer(userId),
+        onEvent: (type, info) => {
+          const a = { ...getActivity(userId) };
+          const at = new Date().toISOString();
+          if (type === 'reply') {
+            a.replies = (a.replies || 0) + 1;
+            a.lastReply = { at, ...info };
+          } else {
+            a.lastError = { at, ...info };
+          }
+          activity.set(userId, a);
+        },
       });
 
       sock.ev.on('creds.update', () => {
@@ -234,6 +239,7 @@ export async function beginWhatsAppLink(userId, mode, phone = '') {
 
   const current = links.get(userId);
   if (current && current.status !== 'closed') return getLinkStatus(userId);
+  if (links.size >= Number(process.env.MAX_SESSIONS || 200)) throw new Error('المنصة ممتلئة حاليًا. تواصل مع المدير.');
 
   await startSession(userId, mode, number);
   return getLinkStatus(userId);
@@ -241,7 +247,7 @@ export async function beginWhatsAppLink(userId, mode, phone = '') {
 
 // فصل البوت عن رقم العميل وحذف الجلسة
 export async function disconnectWhatsApp(userId) {
-  assertActiveCustomer(userId);
+  assertCustomer(userId);
   const link = links.get(userId);
   const sock = link?.socket;
   if (link) link.socket = null;
@@ -249,6 +255,28 @@ export async function disconnectWhatsApp(userId) {
   try { sock?.end(new Error('logout')); } catch {}
   await rm(join(sessionsDir, String(userId)), { recursive: true, force: true }).catch(() => {});
   links.delete(userId);
+}
+
+// تشغيل جلسة عميل مربوط سابقًا (بعد تجديد الاشتراك مثلًا)
+export async function resumeSession(userId) {
+  const current = links.get(userId);
+  if (current && current.status !== 'closed') return;
+  if (!isActiveCustomer(userId)) return;
+  if (!(await readRegistered(join(sessionsDir, String(userId))))) return;
+  await startSession(userId, 'resume');
+}
+
+// إيقاف جلسة عميل (عند الحذف أو الإيقاف)
+export function stopSession(userId, message = 'أُوقفت الجلسة.') {
+  links.get(userId)?.close?.(message);
+}
+
+export async function removeSessionFiles(userId) {
+  stopSession(userId);
+  links.delete(userId);
+  activity.delete(userId);
+  await rm(join(sessionsDir, String(userId)), { recursive: true, force: true }).catch(() => {});
+  await rm(resolve(process.env.DATA_DIR || './auth', 'references', String(userId)), { recursive: true, force: true }).catch(() => {});
 }
 
 // عند تشغيل اللوحة: نعيد تشغيل جلسات العملاء المربوطة سابقًا
@@ -268,6 +296,6 @@ export async function resumeAllSessions() {
 // إيقاف جلسات العملاء الموقوفين كل دقيقة
 setInterval(() => {
   for (const [userId, link] of links) {
-    if (link.status !== 'closed' && !isActiveCustomer(userId)) link.close('حساب العميل موقوف.');
+    if (link.status !== 'closed' && !isActiveCustomer(userId)) link.close('الاشتراك منتهي أو الحساب موقوف.');
   }
 }, 60000).unref();
