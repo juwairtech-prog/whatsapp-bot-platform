@@ -122,6 +122,9 @@ async function startSession(userId, mode, number = '') {
         logger,
         syncFullHistory: false,
         markOnlineOnConnect: false,
+        // نتجاهل المجموعات والحالات والقنوات: البوت لا يرد عليها، وتخزين مفاتيحها يملأ القرص
+        shouldIgnoreJid: (jid) => !!(B.isJidGroup(jid) || B.isJidBroadcast(jid) || B.isJidNewsletter(jid) || B.isJidStatusBroadcast(jid)),
+        shouldSyncHistoryMessage: () => false,
       });
       link.socket = sock;
 

@@ -1,3 +1,4 @@
+import './disk-cleanup.js'; // أولًا: تنظيف القرص قبل فتح قاعدة البيانات
 import { createServer } from 'node:http';
 import { ensureAdmin } from './admin.js';
 import { handleLogin } from './login-route.js';
