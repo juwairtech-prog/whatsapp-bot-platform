@@ -175,6 +175,7 @@ export function attachBot(sock, { userId, dir, tag, isActive, onEvent = () => {}
     } else {
       try {
         let image = null;
+        const t0 = Date.now();
         if (img) {
           const buffer = await downloadMediaMessage(msg, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage });
           image = { base64: buffer.toString('base64'), mime: img.mimetype || 'image/jpeg' };
@@ -196,9 +197,9 @@ export function attachBot(sock, { userId, dir, tag, isActive, onEvent = () => {}
         });
 
         reply = result.text || MESSAGES.unreadable;
-        console.log(`${tag} ⏱️ ${result.model} ${Math.round(result.ms / 1000)}ث`);
+        console.log(`${tag} ⏱️ ${result.model} ذكاء ${(result.ms / 1000).toFixed(1)}ث · إجمالي ${((Date.now() - t0) / 1000).toFixed(1)}ث`);
         countReply(rule.id);
-        onEvent('reply', { rule: rule.name, model: result.model, ms: result.ms });
+        onEvent('reply', { rule: rule.name, model: result.model, ms: Date.now() - t0 });
       } catch (e) {
         const kind = e.kind || 'other';
         console.log(`${tag} ⚠️ ${kind}: ${String(e.message).slice(0, 200)}`);

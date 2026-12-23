@@ -41,10 +41,15 @@ export const PROVIDERS = {
 };
 
 export const SPEEDS = {
-  fastest: 'الأسرع (نموذج خفيف)',
+  fastest: 'فوري — خلال ثوانٍ (نموذج خفيف)',
   fast: 'سريع ودقيق (موصى به)',
-  accurate: 'الأدق (أبطأ قليلًا)',
+  accurate: 'الأدق (أبطأ)',
 };
+
+// بعد كم ملّي ثانية نطلق طلبًا موازيًا لنموذج أخف إن تأخر الرد (السباق: أول رد يفوز)
+const HEDGE_AFTER = { fastest: 0, fast: 2500, accurate: 12000 };
+// أقصى مدة لمحاولة واحدة قبل اعتبارها معلّقة
+const ATTEMPT_TIMEOUT = { fastest: 12000, fast: 20000, accurate: 45000 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -67,10 +72,10 @@ function classify(status, message) {
   return new AiError('other', m);
 }
 
-async function post(url, headers, body) {
+async function post(url, headers, body, signal) {
   const res = await fetch(url, {
     method: 'POST',
-    signal: AbortSignal.timeout(90000),
+    signal,
     headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
@@ -80,7 +85,7 @@ async function post(url, headers, body) {
 }
 
 // ===== Gemini =====
-async function callGemini({ key, model, speed, system, prompt, image, reference }) {
+async function callGemini({ key, model, speed, system, prompt, image, reference, signal }) {
   const parts = [];
   if (reference?.pdf) parts.push({ inline_data: { mime_type: 'application/pdf', data: reference.pdf } });
   if (image) parts.push({ inline_data: { mime_type: image.mime, data: image.base64 } });
@@ -101,6 +106,7 @@ async function callGemini({ key, model, speed, system, prompt, image, reference 
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       { 'x-goog-api-key': key },
       body,
+      signal,
     );
   } catch (e) {
     // إن رفض النموذج إعداد التفكير نعيد بدونه
@@ -110,6 +116,7 @@ async function callGemini({ key, model, speed, system, prompt, image, reference 
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         { 'x-goog-api-key': key },
         body,
+        signal,
       );
     } else {
       throw e;
@@ -124,7 +131,7 @@ async function callGemini({ key, model, speed, system, prompt, image, reference 
 }
 
 // ===== OpenAI (Responses API) =====
-async function callOpenAI({ key, model, system, prompt, image, reference }) {
+async function callOpenAI({ key, model, system, prompt, image, reference, signal }) {
   const content = [];
   if (reference?.pdf) {
     content.push({ type: 'input_file', filename: 'reference.pdf', file_data: `data:application/pdf;base64,${reference.pdf}` });
@@ -137,7 +144,7 @@ async function callOpenAI({ key, model, system, prompt, image, reference }) {
     instructions: system,
     input: [{ role: 'user', content }],
     max_output_tokens: 3000,
-  });
+  }, signal);
 
   if (typeof data.output_text === 'string' && data.output_text.trim()) return data.output_text.trim();
   return (data.output || [])
@@ -149,7 +156,7 @@ async function callOpenAI({ key, model, system, prompt, image, reference }) {
 }
 
 // ===== Claude (Anthropic Messages API) =====
-async function callClaude({ key, model, system, prompt, image, reference }) {
+async function callClaude({ key, model, system, prompt, image, reference, signal }) {
   const content = [];
   if (reference?.pdf) {
     // نخزّن المرجع مؤقتًا لدى Claude فتصبح الطلبات التالية أسرع وأرخص
@@ -173,7 +180,7 @@ async function callClaude({ key, model, system, prompt, image, reference }) {
     max_tokens: 3000,
     system,
     messages: [{ role: 'user', content }],
-  });
+  }, signal);
 
   return (data.content || [])
     .filter((c) => c.type === 'text' && c.text)
@@ -185,7 +192,10 @@ async function callClaude({ key, model, system, prompt, image, reference }) {
 const CALLERS = { gemini: callGemini, openai: callOpenAI, anthropic: callClaude };
 
 /**
- * يطلب الإجابة من المزود مع إعادة المحاولة والانتقال لنموذج احتياطي عند الازدحام.
+ * يطلب الإجابة بأسرع ما يمكن:
+ * - كل محاولة لها مهلة قصيرة (لا ننتظر طلبًا معلّقًا).
+ * - إن تأخر النموذج الأساسي نطلق طلبًا موازيًا لنموذج أخف، وأول رد يصل يفوز.
+ * - عند الازدحام ننتقل لنموذج احتياطي.
  * يعيد { text, model, ms } أو يرمي AiError.
  */
 export async function askAI({ provider, key, model, speed = 'fast', system, prompt, image, reference }) {
@@ -193,25 +203,51 @@ export async function askAI({ provider, key, model, speed = 'fast', system, prom
   if (!p) throw new AiError('other', 'مزود غير معروف');
 
   const main = model || p.models[speed] || p.models.fast;
-  const chain = [main, ...p.fallbacks.filter((m) => m !== main)];
+  const light = p.models.fastest;
   const started = Date.now();
-  let lastError;
+  const stop = new AbortController();
+  const timeout = ATTEMPT_TIMEOUT[speed] || 20000;
 
-  for (const m of chain) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        const text = await CALLERS[provider]({ key, model: m, speed, system, prompt, image, reference });
-        return { text, model: m, ms: Date.now() - started };
-      } catch (e) {
-        lastError = e instanceof AiError ? e : new AiError('busy', e.cause?.code || e.name || String(e));
-        if (!(e instanceof AiError) && process.env.DEBUG_AI) console.error(e);
-        if (lastError.kind === 'auth' || lastError.kind === 'quota' || lastError.kind === 'other') throw lastError;
-        if (lastError.kind === 'bad_model') break; // جرّب النموذج التالي فورًا
-        if (attempt === 1) await sleep(1500);
+  async function run(chain) {
+    let lastError;
+    for (const m of chain) {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        if (stop.signal.aborted) throw new AiError('busy', 'aborted');
+        try {
+          const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(timeout)]);
+          const text = await CALLERS[provider]({ key, model: m, speed, system, prompt, image, reference, signal });
+          if (!text) throw new AiError('busy', 'رد فارغ');
+          return { text, model: m };
+        } catch (e) {
+          lastError = e instanceof AiError ? e : new AiError('busy', e.cause?.code || e.name || String(e));
+          if (!(e instanceof AiError) && process.env.DEBUG_AI) console.error(e);
+          if (lastError.kind === 'auth' || lastError.kind === 'quota' || lastError.kind === 'other') throw lastError;
+          if (lastError.kind === 'bad_model') break;
+          if (attempt === 1) await sleep(500);
+        }
       }
     }
+    throw lastError || new AiError('busy', 'لا يوجد رد');
   }
-  throw lastError || new AiError('busy', 'لا يوجد رد');
+
+  const racers = [run([main, ...p.fallbacks.filter((m) => m !== main)])];
+  const hedgeAfter = HEDGE_AFTER[speed];
+  if (light !== main && hedgeAfter !== undefined) {
+    racers.push(sleep(hedgeAfter).then(() => {
+      if (stop.signal.aborted) throw new AiError('busy', 'aborted');
+      return run([light]);
+    }));
+  }
+
+  try {
+    const winner = await Promise.any(racers);
+    return { ...winner, ms: Date.now() - started };
+  } catch (agg) {
+    const errors = agg.errors || [agg];
+    throw errors.find((e) => e.kind && e.kind !== 'busy') || errors[0];
+  } finally {
+    stop.abort(); // نلغي الطلب الآخر فور وصول أول رد
+  }
 }
 
 // اختبار صلاحية المفتاح بطلب خفيف (قائمة النماذج)
