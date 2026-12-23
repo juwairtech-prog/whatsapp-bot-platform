@@ -5,8 +5,9 @@ import { join, resolve } from 'node:path';
 
 const root = resolve(process.env.DATA_DIR || './auth');
 
-// مفاتيح المجموعات والحالات (الستوري) والقنوات — البوت يتجاهلها أصلًا
-const JUNK = /^sender-key(-memory)?-.*(@g\.us|@broadcast|@newsletter)/;
+// مفاتيح المجموعات والحالات (الستوري) والقنوات — البوت يتجاهلها أصلًا،
+// وأسرار الرسائل (message-secret) تُحفظ لكل رسالة/حالة وتتراكم بالآلاف ولا يحتاجها البوت.
+const JUNK = /^(sender-key(-memory)?-.*(@g\.us|@broadcast|@newsletter)|message-secret-)/;
 
 function sizeOf(file) {
   try {
@@ -41,7 +42,7 @@ export function pruneSessionDir(dir) {
 }
 
 const TYPES = ['sender-key-memory', 'sender-key', 'app-state-sync-version', 'app-state-sync-key', 'pre-key',
-  'session', 'lid-mapping', 'device-list', 'tctoken', 'identity-key', 'creds'];
+  'session', 'lid-mapping', 'device-list', 'tctoken', 'identity-key', 'message-secret', 'creds', 'auth.sqlite'];
 
 // تقرير بأكثر أنواع الملفات حجمًا (للتشخيص في السجلات)
 function usageReport(dir) {

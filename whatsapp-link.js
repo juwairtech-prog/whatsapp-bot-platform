@@ -5,6 +5,7 @@ import * as B from '@whiskeysockets/baileys';
 import pino from 'pino';
 import { db, subscriptionActive } from './db.js';
 import { attachBot } from './bot-engine.js';
+import { isRegisteredDir, markRegistered, openAuthState } from './auth-store.js';
 
 const makeSocket = B.makeWASocket || B.default;
 const logger = pino({ level: 'silent' });
@@ -63,12 +64,7 @@ export function getAllStatuses() {
 }
 
 async function readRegistered(directory) {
-  try {
-    const creds = JSON.parse(await readFile(join(directory, 'creds.json'), 'utf8'));
-    return !!creds.registered;
-  } catch {
-    return false;
-  }
+  return isRegisteredDir(directory);
 }
 
 /**
@@ -99,12 +95,16 @@ async function startSession(userId, mode, number = '') {
     const socket = link.socket;
     link.socket = null;
     try { socket?.end(new Error(message)); } catch {}
+    try { link.closeStore?.(); } catch {}
+    link.closeStore = null;
   }
   link.close = closeLink;
 
   try {
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    const { state, saveCreds } = await B.useMultiFileAuthState(directory);
+    const store = await openAuthState(directory, tag);
+    const { state, saveCreds } = store;
+    link.closeStore = () => store.close?.();
 
     let saves = Promise.resolve();
     let requestedCode = false;
@@ -160,6 +160,7 @@ async function startSession(userId, mode, number = '') {
             link.code = '';
             link.message = 'واتساب متصل والبوت يعمل.';
             link.retries = 0;
+            markRegistered(directory);
             console.log(`${tag} ✅ متصل`);
             return;
           }
@@ -178,6 +179,8 @@ async function startSession(userId, mode, number = '') {
 
             if (reason === B.DisconnectReason.loggedOut) {
               console.log(`${tag} فُصل من واتساب`);
+              try { link.closeStore?.(); } catch {}
+              link.closeStore = null;
               await rm(directory, { recursive: true, force: true }).catch(() => {});
               closeLink('فُصل البوت من واتساب. اربطه من جديد.');
               return;
@@ -256,6 +259,7 @@ export async function disconnectWhatsApp(userId) {
   if (link) link.socket = null;
   try { await sock?.logout(); } catch {}
   try { sock?.end(new Error('logout')); } catch {}
+  try { link?.closeStore?.(); } catch {}
   await rm(join(sessionsDir, String(userId)), { recursive: true, force: true }).catch(() => {});
   links.delete(userId);
 }
