@@ -54,6 +54,7 @@ function ruleForm(userId, rule, error) {
       <select id="key_id" name="key_id" required><option value="">— اختر —</option>${keys.html}</select>
       <label for="speed">السرعة والدقة</label>
       <select id="speed" name="speed">${Object.entries(SPEEDS).map(([k, v]) => `<option value="${k}"${r.speed === k ? ' selected' : ''}>${v}</option>`).join('')}</select>
+      <p class="hint">«فوري» للاختيار من متعدد والصح والخطأ. «تفكير عميق» للمسائل الصعبة (أبطأ قليلًا لكن أدق).</p>
       <details><summary>نموذج محدد (اختياري)</summary>
         <label for="model">اسم النموذج</label>
         <input id="model" name="model" list="models" dir="ltr" value="${esc(r.model)}" placeholder="اتركه فارغًا ليختار البوت الأنسب">
@@ -72,6 +73,7 @@ function ruleForm(userId, rule, error) {
         <div><label for="delay_max">إلى (ثانية)</label><input id="delay_max" name="delay_max" type="number" min="0" max="180" value="${r.delay_max}"></div>
       </div>
       <p class="hint">0 = أسرع رد ممكن. مدة عشوائية بين الرقمين تجعل الرد يبدو طبيعيًا.</p>
+      <div class="tip">الردود مختصرة تلقائيًا. «الإجابة فقط» هي الأسرع والأرخص.</div>
       <label class="check"><input type="checkbox" name="quote_reply" value="1"${checked(r.quote_reply)}> الرد مقتبسًا على رسالة السؤال</label>
       <label class="check"><input type="checkbox" name="answer_text" value="1"${checked(r.answer_text)}> الرد أيضًا على الأسئلة المكتوبة نصًا (وليس الصور فقط)</label>
     </section>
@@ -98,6 +100,7 @@ function rulesList(userId) {
       · ${esc(REPLY_STYLES[r.reply_style] || '')} · ${r.key_id === PLATFORM_KEY_ID ? 'مفتاح المنصة' : r.key_label ? esc(r.key_label) : '<span style="color:var(--bad)">بدون مفتاح!</span>'}
       ${r.delay_max ? ` · تأخير ${r.delay_min}–${r.delay_max} ث` : ''}${r.reference_text || r.reference_file ? ' · 📘 مرجع' : ''} · ${r.replies} رد</div></div>
     <div class="actions" style="margin:0">
+      <a class="btn gold small" href="/test?rule=${r.id}">جرّب</a>
       <a class="btn soft small" href="/rules?edit=${r.id}">تعديل</a>
       <form method="post" action="/rules"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="${r.id}"><button class="soft small">${r.enabled ? 'إيقاف' : 'تفعيل'}</button></form>
       <form method="post" action="/rules" onsubmit="return confirm('حذف هذا التخصيص؟')"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="${r.id}"><button class="danger small">حذف</button></form>
@@ -106,6 +109,7 @@ function rulesList(userId) {
   return `<div class="item-head"><div><h1>التخصيصات</h1>
     <p class="sub">لكل تصنيف أو محادثة ذكاء وطريقة رد ومرجع خاص.</p></div>
     <a class="btn gold" href="/rules?new=1">+ تخصيص جديد</a></div>
+    <div class="tip">اضغط «جرّب» بجانب أي تخصيص وارفع صورة سؤال لترى الرد وزمنه قبل أن يصل للطلاب.</div>
     <section class="card">${rules.length ? `<ul class="list">${items}</ul>` : `<div class="center"><p>لا توجد تخصيصات بعد.</p>
       <p class="hint">مثال: تخصيص لتصنيف «اختبار» يرد بالإجابة فقط، وآخر لتصنيف «شرح» يرد بالشرح خطوة بخطوة.</p>
       <a class="btn gold" href="/rules?new=1">أنشئ أول تخصيص</a></div>`}</section>`;

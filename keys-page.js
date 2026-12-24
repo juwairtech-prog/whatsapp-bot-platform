@@ -38,11 +38,12 @@ function render(res, user, flash) {
         <input id="label" name="label" maxlength="40" placeholder="مثل: جيميني الأساسي">
         <label for="secret">المفتاح</label>
         <input id="secret" name="secret" required dir="ltr" autocomplete="off" spellcheck="false" placeholder="الصق المفتاح هنا">
-        <p class="hint">يُحفظ مشفّرًا ولا يظهر كاملًا مرة أخرى. سنختبره فور الحفظ.</p>
+        <p class="hint">يُحفظ مشفّرًا ولا يظهر كاملًا مرة أخرى — لا لك ولا للمدير. سنختبره فور الحفظ.</p>
         <div class="actions"><button class="gold">حفظ واختبار</button></div>
       </form>
     </section>
   </div>
+  <div class="tip">لا تعرف كيف تستخرج المفتاح؟ اتبع الشرح المصوّر بالخطوات في تبويب <a href="/guide#key">الشرح</a>.</div>
   <section class="card"><h2>من أين أحصل على المفتاح؟</h2>
     <p class="hint" style="margin-bottom:10px">اضغط الرابط، سجّل الدخول، أنشئ مفتاحًا جديدًا وانسخه، ثم الصقه هنا.</p>${providerCards}</section>`;
 

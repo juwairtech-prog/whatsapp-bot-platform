@@ -71,7 +71,7 @@ export async function handleRegister(req, res, publicOrigin) {
     const id = await registerCustomer(values.username, f.get('password') || '', values.phone);
     const token = createSession(id);
     res.writeHead(303, {
-      Location: '/whatsapp',
+      Location: '/whatsapp?welcome=1',
       'Set-Cookie': `__Host-session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${sessionLifetimeSeconds}`,
     });
     res.end();

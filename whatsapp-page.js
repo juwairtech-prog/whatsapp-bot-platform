@@ -113,13 +113,18 @@ function render(req, res, user, flash) {
   const subCard = `<div class="alert ${sub.chip === 'ok' ? 'ok' : sub.chip === 'warn' ? 'warn' : 'bad'}">
     <b>الاشتراك: ${esc(sub.text)}</b> — ${esc(sub.detail)}</div>`;
 
+  const welcome = new URL(req.url, 'http://x').searchParams.has('welcome');
+  const welcomeCard = welcome ? `<section class="card" style="border-color:var(--gold)"><h2>🎉 أهلًا بك في بوت حڪيم</h2>
+    <p>تم إنشاء حسابك. جهّز البوت الآن بالخطوات أدناه، وسيبدأ الرد بعد تفعيل اشتراكك.</p>
+    <div class="actions"><a class="btn gold" href="/guide">اقرأ الشرح خطوة بخطوة</a></div></section>` : '';
   const body = `${waiting ? '<meta http-equiv="refresh" content="5">' : ''}
-    <h1>أهلًا ${esc(user.username)} 👋</h1><p class="sub">لوحة تحكم البوت الخاص بك</p>
+    <h1>أهلًا ${esc(user.username)} 👋</h1><p class="sub">لوحة تحكم البوت الخاص بك</p>${welcomeCard}
     ${subCard}
     ${!(keys.length && rules.length && link.status === 'connected') ? steps : ''}
-    <div class="grid">${whatsappCard(link, active, rules)}${activityCard(link.activity || {})}</div>`;
+    <div class="grid">${whatsappCard(link, active, rules)}${activityCard(link.activity || {})}</div>
+    <div class="tip">بياناتك محمية: لا نحفظ الرسائل ولا الصور، والبوت لا يقرأ إلا المحادثات التي تختارها. التفاصيل في <a href="/guide#privacy">الشرح ← الأمان والخصوصية</a>.</div>`;
 
-  send(res, page(user, '/whatsapp', 'الرئيسية', body, { flash }));
+  send(res, page(user, '/whatsapp', 'الرئيسية', body, { flash, install: welcome }));
 }
 
 export async function handleWhatsAppPage(req, res, user, publicOrigin) {

@@ -41,15 +41,15 @@ export const PROVIDERS = {
 };
 
 export const SPEEDS = {
-  fastest: 'فوري — خلال ثوانٍ (نموذج خفيف)',
-  fast: 'سريع ودقيق (موصى به)',
-  accurate: 'الأدق (أبطأ)',
+  fastest: '⚡ فوري — 2 إلى 4 ثوانٍ (للأسئلة السهلة)',
+  fast: '⚖️ متوازن — سريع ودقيق (موصى به)',
+  accurate: '🧠 تفكير عميق — للأسئلة الصعبة والمسائل',
 };
 
 // بعد كم ملّي ثانية نطلق طلبًا موازيًا لنموذج أخف إن تأخر الرد (السباق: أول رد يفوز)
-const HEDGE_AFTER = { fastest: 0, fast: 2500, accurate: 12000 };
+const HEDGE_AFTER = { fastest: 0, fast: 2500, accurate: 14000 };
 // أقصى مدة لمحاولة واحدة قبل اعتبارها معلّقة
-const ATTEMPT_TIMEOUT = { fastest: 12000, fast: 20000, accurate: 45000 };
+const ATTEMPT_TIMEOUT = { fastest: 15000, fast: 20000, accurate: 40000 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -85,7 +85,7 @@ async function post(url, headers, body, signal) {
 }
 
 // ===== Gemini =====
-async function callGemini({ key, model, speed, system, prompt, image, reference, signal }) {
+async function callGemini({ key, model, speed, system, prompt, image, reference, signal, maxTokens }) {
   const parts = [];
   if (reference?.pdf) parts.push({ inline_data: { mime_type: 'application/pdf', data: reference.pdf } });
   if (image) parts.push({ inline_data: { mime_type: image.mime, data: image.base64 } });
@@ -95,9 +95,13 @@ async function callGemini({ key, model, speed, system, prompt, image, reference,
     system_instruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts }],
   };
-  // 3.8 Flash يدعم low / medium / high فقط. low الأسرع، high الأدق.
+  // طول الرد محدود حتى لا يطيل الشرح (والرد القصير أسرع)
+  body.generationConfig = { maxOutputTokens: maxTokens || 600 };
+  // 3.8 Flash يدعم low / medium / high فقط. «التفكير العميق» = medium (أدق مع سرعة مقبولة)
   if (!/lite/.test(model)) {
-    body.generationConfig = { thinkingConfig: { thinkingLevel: speed === 'accurate' ? 'high' : 'low' } };
+    body.generationConfig.thinkingConfig = { thinkingLevel: speed === 'accurate' ? 'medium' : 'low' };
+    // التفكير لا يُحسب من طول الرد المكتوب عندنا: نعطيه مساحة إضافية
+    body.generationConfig.maxOutputTokens = (maxTokens || 600) + (speed === 'accurate' ? 6000 : 2000);
   }
 
   let data;
@@ -110,8 +114,8 @@ async function callGemini({ key, model, speed, system, prompt, image, reference,
     );
   } catch (e) {
     // إن رفض النموذج إعداد التفكير نعيد بدونه
-    if (e.kind === 'other' && body.generationConfig && /think/i.test(e.message)) {
-      delete body.generationConfig;
+    if (e.kind === 'other' && body.generationConfig?.thinkingConfig && /think/i.test(e.message)) {
+      delete body.generationConfig.thinkingConfig;
       data = await post(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         { 'x-goog-api-key': key },
@@ -131,7 +135,7 @@ async function callGemini({ key, model, speed, system, prompt, image, reference,
 }
 
 // ===== OpenAI (Responses API) =====
-async function callOpenAI({ key, model, system, prompt, image, reference, signal }) {
+async function callOpenAI({ key, model, system, prompt, image, reference, signal, maxTokens }) {
   const content = [];
   if (reference?.pdf) {
     content.push({ type: 'input_file', filename: 'reference.pdf', file_data: `data:application/pdf;base64,${reference.pdf}` });
@@ -143,7 +147,7 @@ async function callOpenAI({ key, model, system, prompt, image, reference, signal
     model,
     instructions: system,
     input: [{ role: 'user', content }],
-    max_output_tokens: 3000,
+    max_output_tokens: (maxTokens || 600) + 4000, // يشمل التفكير الداخلي لنماذج OpenAI
   }, signal);
 
   if (typeof data.output_text === 'string' && data.output_text.trim()) return data.output_text.trim();
@@ -156,7 +160,7 @@ async function callOpenAI({ key, model, system, prompt, image, reference, signal
 }
 
 // ===== Claude (Anthropic Messages API) =====
-async function callClaude({ key, model, system, prompt, image, reference, signal }) {
+async function callClaude({ key, model, system, prompt, image, reference, signal, maxTokens }) {
   const content = [];
   if (reference?.pdf) {
     // نخزّن المرجع مؤقتًا لدى Claude فتصبح الطلبات التالية أسرع وأرخص
@@ -177,7 +181,7 @@ async function callClaude({ key, model, system, prompt, image, reference, signal
     'anthropic-version': '2023-06-01',
   }, {
     model,
-    max_tokens: 3000,
+    max_tokens: maxTokens || 600,
     system,
     messages: [{ role: 'user', content }],
   }, signal);
@@ -198,7 +202,7 @@ const CALLERS = { gemini: callGemini, openai: callOpenAI, anthropic: callClaude 
  * - عند الازدحام ننتقل لنموذج احتياطي.
  * يعيد { text, model, ms } أو يرمي AiError.
  */
-export async function askAI({ provider, key, model, speed = 'fast', system, prompt, image, reference }) {
+export async function askAI({ provider, key, model, speed = 'fast', system, prompt, image, reference, maxTokens }) {
   const p = PROVIDERS[provider];
   if (!p) throw new AiError('other', 'مزود غير معروف');
 
@@ -215,7 +219,7 @@ export async function askAI({ provider, key, model, speed = 'fast', system, prom
         if (stop.signal.aborted) throw new AiError('busy', 'aborted');
         try {
           const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(timeout)]);
-          const text = await CALLERS[provider]({ key, model: m, speed, system, prompt, image, reference, signal });
+          const text = await CALLERS[provider]({ key, model: m, speed, system, prompt, image, reference, signal, maxTokens });
           if (!text) throw new AiError('busy', 'رد فارغ');
           return { text, model: m };
         } catch (e) {

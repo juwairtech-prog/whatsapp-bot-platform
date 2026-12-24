@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { db } from './db.js';
 
-export const sessionLifetimeSeconds = 7 * 24 * 60 * 60;
+export const sessionLifetimeSeconds = 60 * 24 * 60 * 60; // 60 يومًا: تجربة تطبيق بلا تسجيل دخول متكرر
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS sessions (

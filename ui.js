@@ -85,7 +85,34 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0}
 .auth-brand{display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:14px;text-align:center}
 .auth-brand .logo{width:64px;height:64px}
 .auth-brand b{font-size:1.6rem}
+.tip{display:flex;gap:10px;align-items:flex-start;background:#fff;border:1px dashed var(--gold);border-radius:14px;padding:10px 12px;margin:10px 0;font-size:.92rem}
+.tip::before{content:"💡";flex:none}
+.install{display:none;align-items:center;gap:12px;background:var(--ink);color:#fff;border-radius:16px;padding:12px 14px;margin-bottom:14px;box-shadow:var(--shadow)}
+.install.show{display:flex}
+.install img{width:44px;height:44px;border-radius:12px;flex:none}
+.install p{margin:0;font-size:.9rem;color:#d9e6e4}
+.install .x{background:transparent;color:#d9e6e4;min-height:36px;padding:4px 8px;font-size:1.1rem}
+.spin{width:16px;height:16px;border:2px solid currentColor;border-inline-end-color:transparent;border-radius:50%;display:inline-block;animation:sp .7s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.alert{transition:opacity .4s}
+.toc{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.toc a{background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:6px 12px;text-decoration:none;font-size:.9rem}
+.guide h2{scroll-margin-top:120px}
+.guide ol,.guide ul{padding-inline-start:22px;margin:6px 0}
+.guide li{margin:4px 0}
+kbd{background:#fff;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:0 6px;font:inherit;font-size:.88em}
+.result{white-space:pre-wrap;background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;font-size:1.02rem}
+nav.tabs svg{width:22px;height:22px;flex:none}
+.tabs-in a{display:flex;align-items:center;gap:6px}
+@media (max-width:720px){
+  nav.tabs{position:fixed;bottom:0;inset-inline:0;z-index:6;background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+  .tabs-in{width:100%;justify-content:space-around;gap:0}
+  .tabs-in a{flex:1;flex-direction:column;gap:2px;color:var(--muted);font-size:.72rem;padding:8px 2px 7px;border-bottom:0;border-top:3px solid transparent;text-align:center}
+  .tabs-in a.on{color:var(--ink);border-top-color:var(--gold);border-bottom:0}
+  main{padding-bottom:96px}
+}
 @media (max-width:520px){h1{font-size:1.3rem}.card{padding:15px}}
+@media (display-mode:standalone){header.top .ghost{display:none}}
 `;
 
 const FONT = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -93,39 +120,105 @@ const FONT = `<link rel="preconnect" href="https://fonts.googleapis.com"><link r
 
 function head(title) {
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#0f2e2e">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0f2e2e">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icons/icon192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="حڪيم"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>${esc(title)} | ${BRAND}</title>${FONT}<style>${CSS}</style></head>`;
 }
 
+const I = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  home: I('<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),
+  rules: I('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
+  key: I('<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>'),
+  guide: I('<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6M9 11h6"/>'),
+  user: I('<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>'),
+  people: I('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.5-5.5 6.5-5.5s5.5 2 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c1.8.7 3 2.4 3.5 5.2"/>'),
+};
 const CUSTOMER_TABS = [
-  ['/whatsapp', 'الرئيسية'],
-  ['/rules', 'التخصيصات'],
-  ['/keys', 'مفاتيح الذكاء'],
-  ['/account', 'اشتراكي'],
+  ['/whatsapp', 'الرئيسية', ICON.home],
+  ['/rules', 'التخصيصات', ICON.rules],
+  ['/keys', 'المفاتيح', ICON.key],
+  ['/guide', 'الشرح', ICON.guide],
+  ['/account', 'حسابي', ICON.user],
 ];
 const ADMIN_TABS = [
-  ['/customers', 'العملاء'],
-  ['/account', 'حسابي'],
+  ['/customers', 'العملاء', ICON.people],
+  ['/guide', 'الشرح', ICON.guide],
+  ['/account', 'حسابي', ICON.user],
 ];
 
-export function page(user, active, title, body, { flash } = {}) {
+// سكربت مشترك: تثبيت التطبيق، مؤشر التحميل في الأزرار، إخفاء الرسائل
+const APP_JS = `<script>
+(() => {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const bar = document.getElementById('install');
+  const key = 'hk-install-hide';
+  const hidden = () => { try { return Date.now() < Number(localStorage.getItem(key) || 0); } catch { return false; } };
+  let deferred = null;
+  if (bar && !standalone && (bar.dataset.force === '1' || !hidden())) {
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    if (ios) {
+      bar.querySelector('p').textContent = 'من سفاري: اضغط زر المشاركة ⬆️ ثم «إضافة إلى الشاشة الرئيسية».';
+      bar.querySelector('.go').remove();
+      bar.classList.add('show');
+    }
+    addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferred = e; bar.classList.add('show'); });
+    bar.querySelector('.go')?.addEventListener('click', async () => {
+      if (!deferred) return;
+      deferred.prompt();
+      await deferred.userChoice.catch(() => {});
+      deferred = null; bar.classList.remove('show');
+    });
+    bar.querySelector('.x').addEventListener('click', () => {
+      try { localStorage.setItem(key, String(Date.now() + 7 * 864e5)); } catch {}
+      bar.classList.remove('show');
+    });
+  }
+  addEventListener('appinstalled', () => bar?.classList.remove('show'));
+  document.addEventListener('submit', (e) => {
+    const f = e.target;
+    if (e.defaultPrevented || f.method.toLowerCase() !== 'post') return;
+    const b = e.submitter || f.querySelector('button');
+    if (!b) return;
+    setTimeout(() => { b.disabled = true; b.dataset.t = b.innerHTML; b.innerHTML = '<span class="spin"></span> جارٍ…'; }, 0);
+  });
+  const u = new URL(location.href);
+  if (u.searchParams.has('m')) {
+    u.searchParams.delete('m'); u.searchParams.delete('t');
+    history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
+    setTimeout(() => document.querySelectorAll('.alert.flash').forEach((a) => { a.style.opacity = '0'; setTimeout(() => a.remove(), 400); }), 6000);
+  }
+})();
+</script>`;
+
+const INSTALL_BAR = (force) => `<div class="install" id="install" data-force="${force ? 1 : 0}" role="region" aria-label="تثبيت التطبيق">
+  <img src="/icons/icon192.png" alt=""><div style="flex:1"><b>ثبّت تطبيق «بوت حڪيم»</b><p>افتح لوحتك بضغطة من الشاشة الرئيسية بدل الرابط.</p></div>
+  <button class="gold small go" type="button">تثبيت</button><button class="x" type="button" aria-label="إخفاء">✕</button></div>`;
+
+export function page(user, active, title, body, { flash, install } = {}) {
   const tabs = (user.role === 'admin' ? ADMIN_TABS : CUSTOMER_TABS)
-    .map(([href, name]) => `<a href="${href}"${href === active ? ' class="on" aria-current="page"' : ''}>${name}</a>`)
+    .map(([href, name, icon]) => `<a href="${href}"${href === active ? ' class="on" aria-current="page"' : ''}>${icon}<span>${name}</span></a>`)
     .join('');
-  const notice = flash ? `<div class="alert ${flash.type || 'ok'}" role="status">${esc(flash.text)}</div>` : '';
+  const notice = (flash ? `<div class="alert flash ${flash.type || 'ok'}" role="status">${esc(flash.text)}</div>` : '')
+    + INSTALL_BAR(install);
   return `${head(title)}<body>
 <header class="top"><div class="top-in">
   <a class="brand" href="/dashboard">${LOGO}<span>${BRAND}</span></a>
   <form method="post" action="/logout"><button class="ghost">خروج</button></form>
 </div></header>
 <nav class="tabs" aria-label="القائمة"><div class="tabs-in">${tabs}</div></nav>
-<main>${notice}${body}</main></body></html>`;
+<main>${notice}${body}</main>${APP_JS}</body></html>`;
 }
 
 export function authPage(title, body) {
   return `${head(title)}<body><div class="auth"><div class="auth-card">
 <div class="auth-brand">${LOGO}<b>${BRAND}</b><span class="muted">يحل أسئلة طلابك على واتساب تلقائيًا</span></div>
-${body}</div></div></body></html>`;
+${INSTALL_BAR(false)}
+${body}</div></div>${APP_JS}</body></html>`;
 }
 
 export function send(res, html, status = 200) {

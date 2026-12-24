@@ -10,6 +10,9 @@ import { handleRegister } from './register-route.js';
 import { handleKeysPage } from './keys-page.js';
 import { handleRulesPage } from './rules-page.js';
 import { handleAccountPage } from './account-page.js';
+import { handlePwa } from './pwa.js';
+import { handleGuidePage } from './guide-page.js';
+import { handleTestPage } from './test-page.js';
 
 const port = Number(process.env.PORT || 3000);
 const domain = process.env.RAILWAY_PUBLIC_DOMAIN;
@@ -42,6 +45,8 @@ async function handleRequest(req, res) {
   res.setHeader('Referrer-Policy', 'same-origin');
 
   const path = (req.url || '/').split('?')[0];
+
+  if (handlePwa(req, res, path)) return;
 
   if (path === '/login') {
     await handleLogin(req, res, publicOrigin);
@@ -88,6 +93,16 @@ async function handleRequest(req, res) {
 
   if (path === '/rules') {
     await handleRulesPage(req, res, user, publicOrigin);
+    return;
+  }
+
+  if (path === '/guide') {
+    handleGuidePage(req, res, user);
+    return;
+  }
+
+  if (path === '/test') {
+    await handleTestPage(req, res, user, publicOrigin);
     return;
   }
 

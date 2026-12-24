@@ -8,19 +8,32 @@ import { countReply, listRules, PLATFORM_KEY_ID, platformKeyAllowed, readReferen
 
 const { downloadMediaMessage, normalizeMessageContent } = B;
 
-const BASE_PROMPT = `أنت «حكيم»، مساعد يحل أسئلة الطلاب المرسلة كصور أو نصوص.
-- اقرأ السؤال بدقة تامة قبل الإجابة.
-- إن كان في الصورة أكثر من سؤال: أجب عن كل سؤال برقمه.
-- أجب بلغة السؤال، بدون مقدمات أو عبارات ترحيب، وبدون تنسيق Markdown (لا نجوم ولا علامات #).`;
+const BASE_PROMPT = `أنت «حكيم»، خبير يحل أسئلة الطلاب المرسلة كصور أو نصوص.
+- اقرأ السؤال وكل الخيارات بدقة تامة، وفكّر جيدًا داخليًا قبل الإجابة، لكن لا تكتب تفكيرك.
+- إن كان في الصورة أكثر من سؤال: أجب عن كل سؤال برقمه في سطر مستقل.
+- أجب بلغة السؤال، بلا مقدمات ولا ترحيب ولا خاتمة، وبلا تنسيق Markdown (لا نجوم ولا #).
+- الإيجاز إلزامي: لا تكرر نص السؤال ولا الخيارات الخاطئة.`;
 
 const STYLE_PROMPTS = {
-  answer: `- اكتب الإجابة النهائية فقط بدون أي تعليل أو شرح.
-- اختيار من متعدد: رمز الخيار الصحيح ونصه فقط. صح/خطأ: (صح) أو (خطأ) فقط.`,
-  brief: `- اختيار من متعدد: رمز الإجابة الصحيحة ونصها، ثم سطر تعليل قصير.
-- صح/خطأ: (صح) أو (خطأ) مع سطر تعليل.
-- سؤال مقالي أو مسألة: الحل باختصار وبخطوات واضحة.`,
-  detailed: `- اشرح الحل خطوة بخطوة بأسلوب واضح يفهمه الطالب، ثم اكتب «الإجابة النهائية:» في سطر مستقل.`,
+  answer: `- اكتب الإجابة النهائية فقط، بلا أي تعليل.
+- اختيار من متعدد: رمز الخيار الصحيح ونصه في سطر واحد. صح/خطأ: (صح) أو (خطأ) فقط.
+- مسألة: الناتج النهائي فقط.`,
+  brief: `- الإجابة في السطر الأول، ثم تعليل في سطر واحد قصير (لا يتجاوز 15 كلمة).
+- مسألة: أهم خطوتين أو ثلاث بإيجاز شديد ثم الناتج.`,
+  detailed: `- اشرح الحل بخطوات مرقمة قصيرة وواضحة (لا تزيد عن 6 خطوات)، ثم «الإجابة النهائية:» في سطر مستقل.`,
 };
+
+// الحد الأقصى لطول الرد (كلمات تقريبية → tokens)
+export const STYLE_TOKENS = { answer: 300, brief: 500, detailed: 1100 };
+
+// تنظيف الرد: إزالة رموز التنسيق والأسطر الفارغة الزائدة
+export function tidy(text) {
+  return String(text || '')
+    .replace(/\*\*|__|`{1,3}|^#+\s*/gm, '')
+    .replace(/^\s*[-*]\s+/gm, '• ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 export const MESSAGES = {
   busy: 'خدمة الذكاء الاصطناعي مزدحمة الآن، أعد إرسال السؤال بعد دقيقة.',
@@ -39,7 +52,7 @@ const ERROR_NOTES = {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const numOf = (jid = '') => jid.split('@')[0].split(':')[0];
 
-function buildSystem(rule) {
+export function buildSystem(rule) {
   let system = `${BASE_PROMPT}\n${STYLE_PROMPTS[rule.reply_style] || STYLE_PROMPTS.brief}`;
   if (rule.instructions.trim()) system += `\n\nتعليمات إضافية من صاحب الخدمة (التزم بها):\n${rule.instructions.trim()}`;
   if (rule.reference_text.trim()) {
@@ -49,7 +62,7 @@ function buildSystem(rule) {
   return system;
 }
 
-function resolveKey(userId, rule) {
+export function resolveKey(userId, rule) {
   if (rule.key_id === PLATFORM_KEY_ID) {
     return platformKeyAllowed() ? { provider: 'gemini', key: process.env.GEMINI_API_KEY } : null;
   }
@@ -194,9 +207,10 @@ export function attachBot(sock, { userId, dir, tag, isActive, onEvent = () => {}
           prompt,
           image: image || undefined,
           reference: rule.reference_file ? { pdf: readReferencePdf(userId, rule.id) } : null,
+          maxTokens: STYLE_TOKENS[rule.reply_style] || 300,
         });
 
-        reply = result.text || MESSAGES.unreadable;
+        reply = tidy(result.text) || MESSAGES.unreadable;
         console.log(`${tag} ⏱️ ${result.model} ذكاء ${(result.ms / 1000).toFixed(1)}ث · إجمالي ${((Date.now() - t0) / 1000).toFixed(1)}ث`);
         countReply(rule.id);
         onEvent('reply', { rule: rule.name, model: result.model, ms: Date.now() - t0 });
