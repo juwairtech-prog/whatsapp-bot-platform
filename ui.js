@@ -1,6 +1,23 @@
 // واجهة «بوت حڪيم»: التصميم المشترك وأدوات قراءة النماذج
 export const BRAND = 'بوت حڪيم';
 
+// التواصل مع الإدارة (يمكن تغييرها من متغيرات Railway)
+export const SUPPORT = {
+  whatsapp: String(process.env.SUPPORT_WHATSAPP || '967770726847').replace(/\D/g, ''),
+  telegram: String(process.env.SUPPORT_TELEGRAM || 'kemo21a').replace(/^@/, '').replace(/[^\w]/g, ''),
+};
+
+const WA_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3.9 2.5c.1.2 1.6 2.5 4 3.5 1.5.6 2.1.7 2.8.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/></svg>';
+const TG_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6 18.7 19.7c-.2 1-.9 1.3-1.7.8l-4.8-3.5-2.3 2.2c-.3.3-.5.5-1 .5l.3-4.9 8.9-8c.4-.3-.1-.5-.6-.2l-11 6.9-4.7-1.5c-1-.3-1-1 .2-1.5L20.5 3.4c.8-.3 1.6.2 1.4 1.2z"/></svg>';
+
+// أزرار تواصل مباشرة مع الإدارة (واتساب برسالة جاهزة + تلجرام)
+export function contactButtons(message = 'مرحبًا، أحتاج مساعدة في بوت حڪيم') {
+  return `<div class="actions contact">
+    <a class="btn wa" href="https://wa.me/${SUPPORT.whatsapp}?text=${encodeURIComponent(message)}" target="_blank" rel="noopener">${WA_SVG} واتساب الإدارة</a>
+    <a class="btn tg" href="https://t.me/${SUPPORT.telegram}" target="_blank" rel="noopener">${TG_SVG} تلجرام الإدارة</a>
+  </div>`;
+}
+
 export function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -85,6 +102,8 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0}
 .auth-brand{display:flex;flex-direction:column;align-items:center;gap:8px;margin-bottom:14px;text-align:center}
 .auth-brand .logo{width:64px;height:64px}
 .auth-brand b{font-size:1.6rem}
+.btn.wa{background:#1f9d55;color:#fff}.btn.tg{background:#2a8fd0;color:#fff}
+.contact .btn{flex:1 1 150px}
 .tip{display:flex;gap:10px;align-items:flex-start;background:#fff;border:1px dashed var(--gold);border-radius:14px;padding:10px 12px;margin:10px 0;font-size:.92rem}
 .tip::before{content:"💡";flex:none}
 .install{display:none;align-items:center;gap:12px;background:var(--ink);color:#fff;border-radius:16px;padding:12px 14px;margin-bottom:14px;box-shadow:var(--shadow)}
@@ -112,7 +131,6 @@ nav.tabs svg{width:22px;height:22px;flex:none}
   main{padding-bottom:96px}
 }
 @media (max-width:520px){h1{font-size:1.3rem}.card{padding:15px}}
-@media (display-mode:standalone){header.top .ghost{display:none}}
 `;
 
 const FONT = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

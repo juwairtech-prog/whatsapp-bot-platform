@@ -1,7 +1,7 @@
 import { authenticate } from './authenticate.js';
 import { sessionLifetimeSeconds } from './sessions.js';
 import { db } from './db.js';
-import { authPage, esc } from './ui.js';
+import { authPage, contactButtons, esc } from './ui.js';
 
 export const signupOpen = () => process.env.ALLOW_SIGNUP !== '0';
 
@@ -17,7 +17,8 @@ function loginForm(message, username = '') {
     <div class="actions"><button class="gold" style="width:100%">دخول</button></div>
   </form>
   ${signupOpen() ? '<p class="center muted" style="margin:14px 0 0">ليس لديك حساب؟ <a href="/register">أنشئ حسابًا جديدًا</a></p>' : ''}
-</div>`;
+</div>
+<div class="card"><p class="center muted" style="margin:0">نسيت كلمة المرور أو تحتاج مساعدة؟</p>${contactButtons('مرحبًا، أحتاج مساعدة في الدخول إلى بوت حڪيم')}</div>`;
 }
 const attempts = new Map();
 const windowMs = 10 * 60 * 1000;

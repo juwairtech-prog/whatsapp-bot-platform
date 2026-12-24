@@ -1,6 +1,6 @@
 // تبويب «الشرح»: دليل استخدام مفصّل خطوة بخطوة
 import { PROVIDERS } from './ai-providers.js';
-import { page, redirect, send } from './ui.js';
+import { contactButtons, page, redirect, send, SUPPORT } from './ui.js';
 
 const SECTIONS = [
   ['start', 'كيف يعمل'],
@@ -15,6 +15,7 @@ const SECTIONS = [
   ['privacy', 'الأمان والخصوصية'],
   ['questions', 'أسئلة شائعة'],
   ['faq', 'حل المشاكل'],
+  ['contact', 'تواصل معنا'],
 ];
 
 function customerGuide() {
@@ -175,7 +176,16 @@ function customerGuide() {
   <details><summary>الرد بطيء</summary><p>اختر سرعة «فوري»، والتأخير 0، واحذف ملف PDF المرجعي واستخدم نصًا مختصرًا بدله.</p></details>
   <details><summary>ظهر «غير متصل» أو «فُصل البوت»</summary><p>إن فُصل من الأجهزة المرتبطة فاربطه من جديد من الرئيسية. الانقطاع العادي يُعاد الاتصال منه تلقائيًا خلال ثوانٍ.</p></details>
   <details><summary>«واتساب قيّد محاولات الربط»</summary><p>انتظر ساعة دون طلب كود جديد، ثم حاول مرة واحدة وأدخل الكود فورًا.</p></details>
-  <details><summary>انتهى الاشتراك</summary><p>من تبويب <a href="/account">حسابي</a> اضغط «تواصل للتجديد». إعداداتك وتخصيصاتك تبقى محفوظة، ويعود البوت للعمل تلقائيًا بعد التجديد.</p></details>
+  <details><summary>انتهى الاشتراك</summary><p>تواصل مع الإدارة من الأزرار في الأسفل أو من تبويب <a href="/account">حسابي</a>. إعداداتك وتخصيصاتك تبقى محفوظة، ويعود البوت للعمل تلقائيًا بعد التجديد.</p></details>
+</section>
+
+<section class="card" id="contact"><h2>تواصل مع الإدارة</h2>
+  <p>للتفعيل والتجديد والاستفسارات والدعم الفني:</p>
+  <ul>
+    <li>واتساب: <bdi dir="ltr">+${SUPPORT.whatsapp}</bdi></li>
+    <li>تلجرام: <bdi dir="ltr">@${SUPPORT.telegram}</bdi></li>
+  </ul>
+  ${contactButtons()}
 </section>`;
 }
 
@@ -194,7 +204,7 @@ function adminGuide() {
 </section>
 <section class="card" id="app"><h2>متغيرات في Railway (خدمة اللوحة)</h2>
   <ul>
-    <li><code>SUPPORT_WHATSAPP</code> — رقمك ليظهر للعميل زر «تواصل للتجديد».</li>
+    <li><code>SUPPORT_WHATSAPP</code> / <code>SUPPORT_TELEGRAM</code> — لتغيير بيانات التواصل الظاهرة للعملاء (الحالية: +${SUPPORT.whatsapp} و @${SUPPORT.telegram}).</li>
     <li><code>TRIAL_DAYS</code> — أيام تجربة مجانية للمسجلين الجدد (0 = بانتظار تفعيلك).</li>
     <li><code>ALLOW_SIGNUP=0</code> — إغلاق التسجيل الذاتي.</li>
     <li><code>ALLOW_PLATFORM_KEY=0</code> — منع العملاء من استخدام مفتاح Gemini الخاص بك.</li>

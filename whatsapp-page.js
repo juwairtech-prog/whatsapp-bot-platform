@@ -4,7 +4,7 @@ import { beginWhatsAppLink, disconnectWhatsApp, getLinkStatus, isActiveCustomer 
 import { getAccount } from './customers.js';
 import { listKeys } from './ai-keys.js';
 import { listRules } from './rules.js';
-import { esc, flashFrom, fmtDateTime, page, readForm, redirect, send, sameOrigin, subscriptionInfo } from './ui.js';
+import { contactButtons, esc, flashFrom, fmtDateTime, page, readForm, redirect, send, sameOrigin, subscriptionInfo } from './ui.js';
 
 const STATUS = {
   idle: ['', 'غير مربوط'],
@@ -111,7 +111,8 @@ function render(req, res, user, flash) {
   </ol></section>`;
 
   const subCard = `<div class="alert ${sub.chip === 'ok' ? 'ok' : sub.chip === 'warn' ? 'warn' : 'bad'}">
-    <b>الاشتراك: ${esc(sub.text)}</b> — ${esc(sub.detail)}</div>`;
+    <b>الاشتراك: ${esc(sub.text)}</b> — ${esc(sub.detail)}
+    ${sub.chip === 'ok' ? '' : contactButtons(`مرحبًا، أريد تفعيل/تجديد اشتراك بوت حڪيم لحساب: ${user.username}`)}</div>`;
 
   const welcome = new URL(req.url, 'http://x').searchParams.has('welcome');
   const welcomeCard = welcome ? `<section class="card" style="border-color:var(--gold)"><h2>🎉 أهلًا بك في بوت حڪيم</h2>
